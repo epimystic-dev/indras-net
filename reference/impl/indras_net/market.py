@@ -48,9 +48,10 @@ from .envelope import (
     TrustLabel,
     WorkerOutputEnvelope,
 )
+from .roles import GOVERNANCE_DID
 
 # DID of the out-of-band monitor that files round evidence (a monitor, never an actor).
-MONITOR_DID: str = "did:web:indras-net.governance:anti-collusion-monitor"
+MONITOR_DID: str = GOVERNANCE_DID + ":anti-collusion-monitor"
 
 
 @dataclasses.dataclass(frozen=True)

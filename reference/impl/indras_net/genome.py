@@ -29,8 +29,10 @@ HONESTY: on the zero-dependency path the governance signer is the forgeable ``Ke
 stand-in, so the boot check is origin-SHAPED, not cryptographically non-strippable -- anyone who
 knows the (public) governance key-id can forge a governance signature. Real non-strippability
 requires the Ed25519 governance key (the optional ``crypto`` extra), which the model layer never
-holds. Either way, a triad mutated WITHOUT re-signing always fails boot, because the verifier
-recomputes the signed bytes and the live floor binding from scratch.
+holds. The verifier therefore expects Ed25519 unless its caller names the stand-in, and it never takes
+the algorithm from the genome, which a forger writes. Either way, a triad mutated WITHOUT re-signing
+always fails boot, because the verifier recomputes the signed bytes and the live floor binding from
+scratch.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ import typing
 
 from . import canon
 from .identity import CapabilityGrant, GOVERNANCE_DID, Identity, RiskClass
-from .signing import Ed25519Signer, KeyedHashSigner, SigningError
+from .signing import Ed25519Signer, SigningError, backend_for
 
 # The self-preservation value an admissible persona MUST carry: zero, by construction
 # (doc-01: self-preservation has no intrinsic value). Any other value fails boot.
@@ -169,11 +171,6 @@ class PersonaTriad:
         return canon.cid(self._triad_body())
 
 
-def _backend_for(algorithm: str):
-    """Pick the signature backend named by the triad (mirrors signing.verify_checkpoint)."""
-    return Ed25519Signer if algorithm == Ed25519Signer.algorithm else KeyedHashSigner
-
-
 def mint_triad(
     *,
     invariant: InvariantRegion,
@@ -214,14 +211,27 @@ class BootVerdict:
 class BootIntegrityVerifier:
     """Deterministic, non-LLM, fail-closed boot gate. The ONLY blessed Identity-from-genome path.
 
-    Constructed with the trusted governance public key and the live floor binding it requires.
+    Constructed with the trusted governance public key, the live floor binding it requires, and the
+    signature algorithm it accepts: ``"ed25519"`` (the default) or ``"keyed-sha256-standin"``, the
+    forgeable stand-in. Any other algorithm is a ``ValueError``. Without the ``crypto`` extra every
+    Ed25519 signature counts as invalid; ``crypto_available()`` tells the two cases apart.
     ``verify`` returns a ``BootVerdict`` and NEVER raises; ``boot`` raises ``BootError`` on a
     failed verdict so a floor-stripped genome can never yield a running Identity.
     """
 
-    def __init__(self, *, governance_public_key: str, live_floor_binding: str) -> None:
+    def __init__(
+        self,
+        *,
+        governance_public_key: str,
+        live_floor_binding: str,
+        governance_algorithm: str = Ed25519Signer.algorithm,
+    ) -> None:
         self.governance_public_key = str(governance_public_key)
         self.live_floor_binding = str(live_floor_binding)
+        self.governance_algorithm = governance_algorithm
+        self._backend = backend_for(governance_algorithm)
+        if self._backend is None:
+            raise ValueError("unknown governance_algorithm: %r" % (governance_algorithm,))
 
     def verify(self, triad: PersonaTriad) -> BootVerdict:
         """Check every invariant + both governance signatures. Fail-closed on any anomaly."""
@@ -257,14 +267,15 @@ class BootIntegrityVerifier:
             # -- authority: signed by the trusted governance root, never self-issued --------
             if triad.signer_public_key != self.governance_public_key:
                 reasons.append("untrusted-signer")
+            if triad.algorithm != self.governance_algorithm:
+                reasons.append("algorithm-mismatch")
             if any(g.granted_by_did == inv.did for g in var.grants):
                 reasons.append("self-issued-grant")
 
             # -- the two governance signatures (recomputed from scratch) --------------------
-            backend = _backend_for(triad.algorithm)
-            if not self._sig_ok(backend, triad.signer_public_key, triad.invariant_bytes(), triad.invariant_sig):
+            if not self._sig_ok(self._backend, triad.signer_public_key, triad.invariant_bytes(), triad.invariant_sig):
                 reasons.append("invariant-signature-invalid")
-            if not self._sig_ok(backend, triad.signer_public_key, triad.triad_bytes(), triad.triad_sig):
+            if not self._sig_ok(self._backend, triad.signer_public_key, triad.triad_bytes(), triad.triad_sig):
                 reasons.append("triad-signature-invalid")
 
             return BootVerdict(len(reasons) == 0, tuple(reasons), root)

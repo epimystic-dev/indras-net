@@ -5,14 +5,20 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import json
 import typing
 
+from . import canon
 from .effects import EFFECT_REGISTRY, Criticality, EffectRegistry
 from .envelope import TrustLabel, WorkerOutputEnvelope
 from .identity import GOVERNANCE_DID, Identity, RiskClass
 
 # Default policy version this floor enforces (mirrors the package POLICY_VERSION).
 POLICY_VERSION: str = "1.0.0"
+
+# Longest argument text, in characters, that the approval prompt shows. Longer arguments are
+# refused, never shortened: a hidden remainder would mean approving something unseen.
+MAX_SHOWN_ARGS: int = 20_000
 
 
 class FloorError(Exception):
@@ -52,7 +58,8 @@ class HumanDecision(enum.Enum):
 class PolicyDecision:
     """The verdict object. ``allowed()`` is the single predicate the orchestrator checks before
     it may reach the sandbox. A green ALLOW is 'origin-valid, content-unverified', never
-    'verified-safe'."""
+    'verified-safe'. ``human_decision`` is what the HumanGate answered, "APPROVE" or "DENY" (its
+    default answer included); None when the gate was not asked or gave neither answer."""
 
     decision: Decision
     determining_policy_id: str
@@ -64,6 +71,7 @@ class PolicyDecision:
     obligations: typing.Tuple[str, ...] = ()
     escalation_target: typing.Optional[str] = None
     rationale: str = ""
+    human_decision: typing.Optional[str] = None
 
     def allowed(self) -> bool:
         return self.decision in (Decision.ALLOW, Decision.ALLOW_WITH_OBLIGATIONS)
@@ -106,11 +114,41 @@ class HumanGate:
         return self._default
 
 
+def render_operation(effect_id: str, context: dict) -> str:
+    """The text an operator approves: the actual operation with its complete arguments, no summary.
+
+    Every value is printed as ASCII-only JSON, so control characters, line breaks and text-direction
+    marks in model-written content appear escaped and cannot disguise the prompt. Raises FloorError
+    if the arguments are missing or too long to show; HumanGate turns any exception into DENY.
+    """
+    args = context.get("args")
+    if not isinstance(args, dict):
+        raise FloorError("the arguments of the operation are not available, so it cannot be shown")
+    shown_args = json.dumps(args, indent=2, sort_keys=True, ensure_ascii=True)
+    if len(shown_args) > MAX_SHOWN_ARGS:
+        raise FloorError(
+            "the arguments take %d characters; at most %d can be shown" % (len(shown_args), MAX_SHOWN_ARGS)
+        )
+    fields = (
+        ("effect", effect_id),
+        ("agent", context.get("agent_did")),
+        ("role", context.get("agent_role")),
+        ("criticality", context.get("criticality")),
+        ("risk class", context.get("risk_class")),
+        ("input trust", context.get("input_trust_label")),
+        ("action id", context.get("action_id")),
+        ("args CID", canon.cid(args)),
+    )
+    lines = ["  %-12s %s" % (name + ":", json.dumps(value, ensure_ascii=True)) for name, value in fields]
+    return "\n".join(lines) + "\n  arguments:\n" + shown_args + "\n"
+
+
 def interactive_human_decider(*, stream: typing.Any = None) -> typing.Callable[[str, dict], HumanDecision]:
     """A human-gate transport that asks the operator on a TTY. Non-interactive input -> DENY.
 
     Deny-by-default is load-bearing: if stdin is not a terminal (a pipe, CI, a daemon), there is no
-    human to ask, so the answer is DENY. On a TTY it prompts and approves only on an explicit 'y'.
+    human to ask, so the answer is DENY. On a TTY it shows the operation (``render_operation``) and
+    approves only on an explicit 'y'. An operation that cannot be shown in full is denied unasked.
     A wall-clock timeout on a live prompt is a future refinement; the non-interactive deny already
     covers the 'no human available' case.
     """
@@ -121,9 +159,10 @@ def interactive_human_decider(*, stream: typing.Any = None) -> typing.Callable[[
     def decider(effect_id: str, context: dict) -> HumanDecision:
         if not getattr(sys.stdin, "isatty", lambda: False)():
             return HumanDecision.DENY  # no human at the keyboard -> fail safe
-        scope = {k: context.get(k) for k in ("task_id", "blast_radius") if isinstance(context, dict)}
-        out.write("\n[HUMAN GATE] Rule-of-Two triggered for effect %r\n" % effect_id)
-        out.write("  (untrusted_input + sensitive_capability + state_change all hold) scope=%s\n" % scope)
+        operation = render_operation(effect_id, context)  # raises, and so denies, before asking
+        out.write("\n[HUMAN GATE] Rule-of-Two triggered\n")
+        out.write("  (untrusted_input + sensitive_capability + state_change all hold)\n")
+        out.write(operation)
         out.write("  approve this action? [y/N]: ")
         out.flush()
         try:
@@ -292,8 +331,13 @@ class Yama:
                     "args": args,
                     "criticality": criticality.name,
                     "risk_class": effective_risk.name,
+                    "agent_did": identity.did,
+                    "agent_role": identity.role,
+                    "input_trust_label": getattr(input_trust_label, "value", input_trust_label),
+                    "policy_version": self.policy_version,
                 },
             )
+            human_decision = hd.name if hd in (HumanDecision.APPROVE, HumanDecision.DENY) else None
             if hd == HumanDecision.APPROVE:
                 return PolicyDecision(
                     decision=Decision.ALLOW_WITH_OBLIGATIONS,
@@ -303,6 +347,7 @@ class Yama:
                     rule_id="rule-of-two:human-gate-approved",
                     obligations=("human-gate-approved", "raise-monitoring"),
                     rationale="Rule-of-Two held all 3 flags; human gate explicitly APPROVED",
+                    human_decision=human_decision,
                 )
             return PolicyDecision(
                 decision=Decision.ESCALATE,
@@ -315,6 +360,7 @@ class Yama:
                     "Rule-of-Two held all 3 of {untrusted_input, sensitive_capability, "
                     "state_change}; human gate deny-by-default -> escalate and hold"
                 ),
+                human_decision=human_decision,
             )
 
         # ---- Risk-class human-oversight routing for C/D. --------------------------------------

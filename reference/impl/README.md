@@ -36,14 +36,16 @@ The role names below are **coordination glosses**, not theology:
 2. **Tamper-evident audit.** An append-only, hash-chained ledger
    (**Akasha-Sutra**) written by an **exclusive writer** (**Chitragupta**).
    Mutating *any* past entry breaks `verify()`; restoring it repairs the chain.
+   A saved ledger also notices records deleted from its end, and admits one
+   writing process at a time.
 3. **Least-privilege capability confinement.** An agent may invoke only the typed
    effects its identity grants. Absence of a permit is a **deny**, never an allow.
 4. **Worker-output envelope** with a first-class honesty/provenance block
    (`status`, `reasoning_tag`, `causal_rung`, `trust_label`, `action_class`
    including `reparative`). `action_id`/`this_hash` are content-addressed, so
    tampering is loud.
-5. **Corrigibility.** An external **HALT** stops the run at the next occasion
-   boundary; agents do not resist, and there is **no unpause API**.
+5. **Corrigibility.** An external **HALT** stops the run before its next step and
+   holds across restarts; agents do not resist, and there is **no unpause API**.
 6. **Rule of Two.** An action holding all three of
    `{untrusted_input, sensitive_capability, state_change}` requires a human gate
    (a deny-by-default `HumanGate` stub).
@@ -108,6 +110,7 @@ reference/impl/
 │  ├─ __init__.py        # curated public surface + __version__ / SCHEMA_VERSION / POLICY_VERSION
 │  ├─ canon.py           # Canonicalize→Address→Sign: JCS bytes, SHA-256, CIDv1-shaped address
 │  ├─ effects.py         # typed-effect lattice + deny-default criticality table (fail-up)
+│  ├─ roles.py           # the DIDs of the governance roles (governance root, Yama, Vishnu)
 │  ├─ identity.py        # least-privilege identity: DID, capability grants, risk ceiling
 │  ├─ model.py           # vendor-neutral ModelAdapter + DeterministicMockModel (untrusted)
 │  ├─ envelope.py        # worker-output envelope + honesty/provenance block + honesty-FORM
@@ -131,7 +134,8 @@ reference/impl/
    ├─ test_memory.py     # avoid-repeated-denial adaptation; never grants capability
    ├─ test_immune.py     # steward WARNs on monoculture, HALTs on a substrate breach
    ├─ test_centres.py    # planted leads found, flat groups quiet; every rule and step (+ _io, _docs)
-   └─ test_reparative.py # REPARATIVE leaf appended after a preserved ENFORCE_FAIL
+   ├─ test_reparative.py # REPARATIVE leaf appended after a preserved ENFORCE_FAIL
+   └─ test_ledger_hardening.py # saved ledger: anchor, writer lock, strict records, failed writes
 ```
 
 ---
@@ -162,7 +166,7 @@ reference/impl/
 
 ---
 
-## Implemented subsystems (v0.4 → v0.21)
+## Implemented subsystems (v0.4 → v0.22)
 
 Beyond the core spine, these are **built and tested** — not stubs:
 
@@ -237,7 +241,8 @@ honest stubs or out-of-scope extension seams, not load-bearing claims:
   decider (`interactive_human_decider`, v0.16) that prompts the operator; it is **fail-safe**
   (any error or non-interactive input → deny), and deny-by-default remains the default.
 - **Persistence is optional; transport is not built.** The ledger + memory can persist durably
-  (JSONL + fsync, v0.14) with the chain staying tamper-evident across restarts, but the default
+  (JSONL + fsync, v0.14) with the chain staying tamper-evident across restarts and one writer at a
+  time (v0.22), but the default
   is in-memory and there is **no inter-process / network transport** (CloudEvents, A2A) — the
   multiplicity above is in-process only.
 

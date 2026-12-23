@@ -7,9 +7,7 @@ import dataclasses
 import enum
 import typing
 
-# Governance root DID. Capability-bearing grants must be issued by this authority,
-# never self-issued by the agent (privilege-escalation guard, enforced at the floor).
-GOVERNANCE_DID: str = "did:web:indras-net.governance"
+from .roles import GOVERNANCE_DID
 
 
 class RiskClass(enum.Enum):

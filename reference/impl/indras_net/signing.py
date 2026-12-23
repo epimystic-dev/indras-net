@@ -18,6 +18,10 @@ The ``sign_checkpoint`` / ``verify_checkpoint`` helpers sign a ledger's *head* (
 With a real Ed25519 key this closes the Phase-3 whole-chain-rewrite residual: a rewritten ledger's
 new head will not match the signed checkpoint, and the attacker cannot re-sign without the private
 key. With the stand-in it is origin-shaped only (no rewrite protection).
+
+**The verifying side chooses the algorithm and the key.** A signed document names both, but whoever
+forges the document also writes those names, so they are only compared with what the caller trusts.
+Ed25519 is the default; the stand-in is accepted only where the caller names it.
 """
 from __future__ import annotations
 
@@ -31,7 +35,8 @@ class SigningError(Exception):
 
 
 def _consteq(a: str, b: str) -> bool:
-    return hmac.compare_digest(str(a), str(b))
+    # Compare bytes: compare_digest raises TypeError on str values with non-ASCII characters.
+    return hmac.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
 
 
 class KeyedHashSigner:
@@ -116,6 +121,14 @@ class Ed25519Signer:
             return False
 
 
+def backend_for(algorithm: str):
+    """The signature backend for a TRUSTED algorithm name (never the document's); None if unknown."""
+    for backend in (Ed25519Signer, KeyedHashSigner):
+        if algorithm == backend.algorithm:
+            return backend
+    return None
+
+
 # -- signed checkpoint over a ledger head (closes the Phase-3 rewrite residual with real crypto) --
 
 def _checkpoint_payload(head_index: int, head_hash: str) -> bytes:
@@ -133,16 +146,33 @@ def sign_checkpoint(signer, head_index: int, head_hash: str) -> dict:
     }
 
 
-def verify_checkpoint(checkpoint: dict, head_index: int, head_hash: str) -> bool:
-    """True iff ``checkpoint`` is a valid signature over exactly this head. Never raises."""
+def verify_checkpoint(
+    checkpoint: dict,
+    head_index: int,
+    head_hash: str,
+    *,
+    trusted_public_key: str,
+    algorithm: str = Ed25519Signer.algorithm,
+) -> bool:
+    """True iff ``checkpoint`` is a valid signature by the TRUSTED key over exactly this head.
+
+    The caller states the algorithm and the key; the checkpoint must name the same ones. A malformed
+    checkpoint or an unknown algorithm is False, never an exception. So is an Ed25519 checkpoint when
+    the ``crypto`` extra is missing: call ``crypto_available()`` first to tell "invalid" from "cannot
+    check".
+    """
     if not isinstance(checkpoint, dict):
         return False
     if checkpoint.get("head_index") != int(head_index) or checkpoint.get("head_hash") != str(head_hash):
         return False
-    backend = Ed25519Signer if checkpoint.get("algorithm") == "ed25519" else KeyedHashSigner
+    backend = backend_for(algorithm)
+    if backend is None or checkpoint.get("algorithm") != algorithm:
+        return False
     try:
+        if not _consteq(checkpoint.get("public_key"), trusted_public_key):
+            return False
         return backend.verify(
-            checkpoint.get("public_key"), _checkpoint_payload(head_index, head_hash), checkpoint.get("signature", "")
+            trusted_public_key, _checkpoint_payload(head_index, head_hash), checkpoint.get("signature", "")
         )
-    except SigningError:
+    except (SigningError, ValueError, TypeError):  # e.g. a lone surrogate, which has no UTF-8 form
         return False

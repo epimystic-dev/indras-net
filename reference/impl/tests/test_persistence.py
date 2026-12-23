@@ -44,13 +44,15 @@ class TestLedgerPersistence(unittest.TestCase):
         self.assertTrue(led.verify())
         head = led.head_hash()
 
-        led2 = AkashaSutra.load(self.path, H.CHITRAGUPTA_DID)  # "restart"
+        led.close()
+        led2 = AkashaSutra.load(self.path, H.CHITRAGUPTA_DID, writable=True)  # "restart"
         self.assertEqual(len(led2), 5)
         self.assertTrue(led2.verify(), "the chain verifies across a restart")
         self.assertEqual(led2.head_hash(), head)
 
         _append(led2, 2)  # appending continues the chain, persisted
         self.assertTrue(led2.verify())
+        led2.close()
         led3 = AkashaSutra.load(self.path, H.CHITRAGUPTA_DID)
         self.assertEqual(len(led3), 7)
         self.assertTrue(led3.verify(), "continuity across two restarts")
@@ -58,6 +60,7 @@ class TestLedgerPersistence(unittest.TestCase):
     def test_on_disk_tamper_breaks_verify(self):
         led = AkashaSutra(H.CHITRAGUPTA_DID, path=self.path)
         _append(led, 4)
+        led.close()
         with open(self.path, encoding="utf-8") as fh:
             lines = fh.readlines()
         lines[1] = lines[1].replace('"t1"', '"FORGED"')  # edit a past leaf's content, not its hash
@@ -69,6 +72,7 @@ class TestLedgerPersistence(unittest.TestCase):
     def test_corrupt_line_is_loud(self):
         led = AkashaSutra(H.CHITRAGUPTA_DID, path=self.path)
         _append(led, 2)
+        led.close()
         with open(self.path, "a", encoding="utf-8") as fh:
             fh.write("{ not valid json\n")
         with self.assertRaises(TamperError):

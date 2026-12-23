@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 # -- version + protocol constants -----------------------------------------
-__version__: str = "0.21.0"
+__version__: str = "0.22.0"
 SCHEMA_VERSION: str = "1.0.0"
 POLICY_VERSION: str = "1.0.0"
 
@@ -42,6 +42,7 @@ from .audit import (
     AuditError,
     AuditLeaf,
     GENESIS_HASH,
+    LedgerLockedError,
     TamperError,
     WriterIdentityError,
 )
@@ -193,6 +194,7 @@ __all__ = [
     "GENESIS_HASH",
     "AuditError",
     "TamperError",
+    "LedgerLockedError",
     "WriterIdentityError",
     # floor
     "Yama",

@@ -144,12 +144,16 @@ class BrahmaPlanner(Agent):
         self.identity = identity
         self.model = model
 
-    def plan(self, task: str, context: dict) -> tuple[dict, ...]:
-        """Decompose ``task`` into typed sub-tasks: each {effect_id, args, risk_class}.
+    def plan_and_seal(
+        self, task: str, context: dict, *, scope: Scope
+    ) -> tuple[WorkerOutputEnvelope, tuple[dict, ...], str | None]:
+        """Plan ``task`` with ONE model call; return (sealed plan envelope, sub-tasks, error).
 
-        Deterministic and transparent: the planner consults the untrusted model
-        once to seed the lead sub-task, then derives a small typed plan. Risk
-        classes are advisory hints; the floor recomputes authority.
+        Each sub-task is {effect_id, args, risk_class}. Deterministic and transparent:
+        the untrusted model seeds the lead sub-task, and the small typed plan and the
+        envelope that describes it both derive from that one reply. Risk classes are
+        advisory hints; the floor recomputes authority. ``error`` is reserved for a model
+        that gives no answer; adapters cannot report that yet, so it is always None.
         """
         lead = self.model.complete(task, context)
         subtasks: list[dict] = []
@@ -170,12 +174,7 @@ class BrahmaPlanner(Agent):
                     "risk_class": "A",
                 }
             )
-        return tuple(subtasks)
-
-    def act(self, task: str, context: dict, *, scope: Scope) -> WorkerOutputEnvelope:
-        """Emit the plan envelope: a plan summary plus one typed-sub-task finding each."""
-        result = self.model.complete(task, context)
-        subtasks = self.plan(task, context)
+        # The envelope: a plan summary plus one typed-sub-task finding each.
         findings = tuple(
             Finding(
                 claim="sub-task: " + st["effect_id"] + " (risk " + st["risk_class"] + ")",
@@ -186,17 +185,27 @@ class BrahmaPlanner(Agent):
             )
             for st in subtasks
         )
-        honesty = self._base_honesty(result, action_class=ActionClass.OCCASIONED)
+        honesty = self._base_honesty(lead, action_class=ActionClass.OCCASIONED)
         summary = "plan: " + str(len(subtasks)) + " typed sub-task(s) for: " + (task[:64] or "(empty)")
-        return self._new_envelope(
+        envelope = self._new_envelope(
             kind=EnvelopeKind.OUTPUT,
             status=Status.PASS,
             summary=summary,
             honesty=honesty,
             scope=scope,
-            result=result,
+            result=lead,
             findings=findings,
         )
+        return envelope, tuple(subtasks), None
+
+    def plan(self, task: str, context: dict) -> tuple[dict, ...]:
+        """Only the sub-tasks of ``plan_and_seal``."""
+        scope = Scope(task_id=task or "task", blast_radius="SWARM", reversibility="REVERSIBLE", domain="planning")
+        return self.plan_and_seal(task, context, scope=scope)[1]
+
+    def act(self, task: str, context: dict, *, scope: Scope) -> WorkerOutputEnvelope:
+        """Only the envelope of ``plan_and_seal``."""
+        return self.plan_and_seal(task, context, scope=scope)[0]
 
 
 class VishwakarmaBuilder(Agent):

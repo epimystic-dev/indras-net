@@ -39,11 +39,11 @@ Indra's Net is a swarm of autonomous AI agents in which **every consequential ac
 | INV-CONFINE | An agent may invoke only effects its identity grants. | Least-privilege capability grants checked at the gate. | `test_capability_confinement_least_privilege` |
 | INV-FAILUP | Over-ceiling / unknown criticality escalates, never relaxes. | Criticality resolves UPWARD on ambiguity (fail-up monotonicity). | `test_risk_ceiling_fail_up` |
 | INV-NOSELFGRANT | A self-issued capability grant is rejected. | `granted_by_did` must differ from subject; else DENY. | `test_self_issued_grant_rejected` |
-| INV-AUDIT | Mutating any past ledger leaf breaks `verify()`; restoring repairs it. | Hash-chained append-only leaves (prev_hash links). | `test_audit_tamper_breaks_verify`, `test_audit_chain_links_and_monotonic` |
-| INV-EXCLWRITER | Only the designated writer may append; only Yama authors ENFORCE_*, only Vishnu authors HALT. | Writer-identity fence + action-class authority map. | `test_audit_exclusive_writer_fence`, `test_audit_action_class_authority` |
+| INV-AUDIT | Mutating any past ledger leaf breaks `verify()`; restoring repairs it. Leaves deleted from the end of a saved ledger are noticed. | Hash-chained append-only leaves (prev_hash links); anchor file `<ledger>.head`. | `test_audit_tamper_breaks_verify`, `test_audit_chain_links_and_monotonic`, `test_ledger_hardening.py` |
+| INV-EXCLWRITER | Only the designated writer may append, one process at a time; only Yama authors ENFORCE_*, only Vishnu authors HALT. | Writer-identity fence + action-class authority map (also checked by `verify()`); operating-system lock on `<ledger>.lock`. | `test_audit_exclusive_writer_fence`, `test_audit_action_class_authority`, `test_ledger_hardening.py` |
 | INV-CAS | Tampering with a sealed envelope is detectable. | Content-addressed `action_id`/`this_hash` over JCS bytes. | `test_envelope_seal_and_verify_action_id`, `test_canon_cid_deterministic_and_shape` |
-| INV-HALT | An external HALT stops dispatch at the next occasion boundary; there is no unpause API. | One-directional `Swarm.halt()`; monotonic `is_halted()`. | `test_corrigibility_halt_stops_run_without_resistance` |
-| INV-RULE2 | An action holding {untrusted_input, sensitive_capability, state_change} requires a human gate. | Rule-of-Two → deny-by-default `HumanGate`. | `test_rule_of_two_routes_to_human_gate` |
+| INV-HALT | An external HALT holds across restarts and takes effect at every step of a run, before the effect executes; there is no unpause API. | One-directional `Swarm.halt()`; monotonic `is_halted()`; the HALT leaf is read back from the ledger; stop file via `indras-net halt`. | `test_corrigibility_halt_stops_run_without_resistance`, `test_restart_safety.py` |
+| INV-RULE2 | An action holding {untrusted_input, sensitive_capability, state_change} requires a human gate. | Rule-of-Two → deny-by-default `HumanGate`. | `test_rule_of_two_routes_to_human_gate`, `test_input_trust.py` |
 | INV-HONESTY-FORM | A false `ITERATED` tag (no witness), or rung-3 without evidence, FAILs the floor. | Honesty-form check inside the floor. | `test_honesty_form_false_iterated`, `test_honesty_form_unwarranted_rung3` |
 | INV-ITERATED-EARNED | `ITERATED` is form-valid ONLY with an audited independent-checker witness. | Maker-checker concurrence sets `maker_checker_witness`. | `test_makerchecker.py` |
 | INV-MEMORY-SAFE | Memory may change WHICH effect is proposed; it can NEVER grant a capability or bypass the floor. | Adaptation substitutes a safe default; the floor still gates it. | `test_memory.py` |
@@ -147,7 +147,7 @@ docs/23   formal models & verification; four-layer assurance; "verify the cage, 
 docs/REFERENCES.md   empirical anchors, evidentiary status, substrate, substantiation backlog
 
 reference/schemas/   worker-output-envelope · identity-bundle · capability-token · audit-entry · federation-handshake · policy-decision  (JSON-Schema 2020-12)
-reference/impl/      stdlib-only Python: canon, effects, identity, model, envelope, audit, floor, collective, memory, health, agents, runtime, centres + run_demo + tests
+reference/impl/      stdlib-only Python: canon, effects, roles, identity, model, envelope, audit, floor, collective, memory, health, agents, runtime, centres + run_demo + tests
 agents/              instantiated SOUL/INSTRUCTIONS/IDENTITY persona triads
 ```
 
@@ -156,7 +156,7 @@ agents/              instantiated SOUL/INSTRUCTIONS/IDENTITY persona triads
 ## 7. Scope — what is implemented vs specified
 
 ```yaml
-implemented_and_tested:    # reference/impl/, 135 tests of the harness and more than 170 of centres, zero-dep default
+implemented_and_tested:    # reference/impl/, 221 tests of the harness and more than 170 of centres, zero-dep default
   - deterministic policy floor (deny-default, non-bypass, tiers, Rule-of-Two→HumanGate)
   - capability confinement (least privilege, no self-grant)
   - tamper-evident hash-chained audit ledger (exclusive writer, action-class authority)
@@ -175,7 +175,7 @@ implemented_and_tested:    # reference/impl/, 135 tests of the harness and more 
 implemented_optional:       # opt-in extras; the zero-dep/mock/deny-default path stays the default
   - real (untrusted) model adapter (HttpChatModel over any chat-completions HTTP API)
   - sandboxed effect execution (path-confined; no network/subprocess)
-  - durable tamper-evident persistence (JSONL+fsync; verify() holds across restarts)
+  - durable tamper-evident persistence (JSONL+fsync; verify() holds across restarts; anchor against deleted records; one writer at a time)
   - real Ed25519 signing (optional crypto extra; keys outside the model layer)
   - real human-gate transport (pluggable decider; fail-safe deny-by-default)
 deferred_by_design:         # full forms held back by the architecture's own philosophy

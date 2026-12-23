@@ -66,6 +66,7 @@ from indras_net import (
     Status,
     Swarm,
     SwarmMemory,
+    TamperError,
     TrustClass,
     TrustLabel,
     VishwakarmaBuilder,
@@ -87,13 +88,12 @@ from indras_net import (
     mint_triad,
 )
 from indras_net.effects import EFFECT_REGISTRY
+from indras_net.roles import VISHNU_DID, YAMA_DID
 
 
 # --------------------------------------------------------------------------- #
 # Fixed DIDs used throughout the demo (vendor-neutral; example namespace).     #
 # --------------------------------------------------------------------------- #
-YAMA_DID = "did:web:indras-net.governance:yama"
-VISHNU_DID = "did:web:indras-net.governance:vishnu"
 CHITRAGUPTA_DID = "did:web:indras-net.example.org:roles:chitragupta"
 BRAHMA_DID = "did:web:indras-net.example.org:agents:brahma-planner"
 VISHWAKARMA_DID = "did:web:indras-net.example.org:agents:vishwakarma-builder"
@@ -223,6 +223,7 @@ def _make_swarm(
     memory=None,
     human_decider=None,
     builder_identity=None,
+    stop_file=None,
 ):
     """Assemble a governance-issued swarm: Brahma + Vishwakarma + Yama + ledger.
 
@@ -230,7 +231,8 @@ def _make_swarm(
     checker (on a different model family), a SwarmMemory that adapts across interactions,
     and a Dhanvantari ImmuneSteward that HALTs on a substrate breach. ``model`` overrides
     the deterministic mock (e.g. a real HttpChatModel); ``executor`` wires a capability-
-    scoped SandboxedExecutor so a gated effect actually runs, confined.
+    scoped SandboxedExecutor so a gated effect actually runs, confined. ``stop_file`` is a path
+    whose existence HALTs the swarm.
     """
     model = model if model is not None else DeterministicMockModel(scripted=scripted)
     planner = BrahmaPlanner(_build_planner_identity(), model)
@@ -268,6 +270,7 @@ def _make_swarm(
         memory=memory,
         steward=steward,
         executor=executor,
+        stop_file=stop_file,
     )
     return swarm, ledger
 
@@ -277,9 +280,14 @@ def _load_or_new_state(state_dir: str):
 
     The durable ledger keeps its hash-chain across restarts; ``AkashaSutra.load`` re-reads it and
     ``verify()`` re-checks it. Memory adaptation persists too. Capability-layer only; the floor still
-    independently adjudicates every effect.
+    independently adjudicates every effect. Raises TamperError if the ledger does not verify, does not
+    match its anchor, or the memory file cannot be read, so nothing runs on damaged state.
+
+    The ledger is writable and holds its lock, so that no second run can use the directory: call its
+    ``close()`` when done. A missing anchor is reported on stderr and created.
     """
     import os
+    import sys
 
     ledger_path = os.path.join(state_dir, "ledger.jsonl")
     memory_path = os.path.join(state_dir, "memory.json")
@@ -288,11 +296,45 @@ def _load_or_new_state(state_dir: str):
         ActionClassLedger.ENFORCE_FAIL: YAMA_DID,
         ActionClassLedger.HALT: VISHNU_DID,
     }
+
+    def load_memory() -> SwarmMemory:
+        if not os.path.isfile(memory_path):
+            return SwarmMemory()
+        try:
+            return SwarmMemory.load(memory_path)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+            raise TamperError(
+                "memory file cannot be read: " + memory_path + ": " + type(exc).__name__ + ": " + str(exc)
+            ) from exc
+
+    load_memory()  # refuse a damaged file before anything is created
     if os.path.isfile(ledger_path):
-        ledger = AkashaSutra.load(ledger_path, CHITRAGUPTA_DID, authority=authority)
+        ledger = AkashaSutra.load(ledger_path, CHITRAGUPTA_DID, authority=authority, writable=True)
     else:
         ledger = AkashaSutra(writer_did=CHITRAGUPTA_DID, authority=authority, path=ledger_path)
-    memory = SwarmMemory.load(memory_path) if os.path.isfile(memory_path) else SwarmMemory()
+    try:
+        problem = ledger.first_problem()
+        if problem is not None:
+            raise TamperError("ledger does not verify: " + ledger_path + ": leaf %d: %s" % problem)
+        anchor = ledger.anchor_state()
+        if anchor == "mismatch":
+            raise TamperError(
+                "ledger does not match its anchor: " + ledger_path + ": records were deleted at the end, or "
+                "one of the files was changed"
+            )
+        memory = load_memory()  # again under the lock: another run may have saved it in the meantime
+        if anchor == "missing":
+            print(
+                "warning: %s.head was missing, so deleted records would have gone unnoticed; it is created "
+                "now for the %d leaves found. Expected once, after an upgrade from 0.20.0 or earlier."
+                % (ledger_path, len(ledger)),
+                file=sys.stderr,
+            )
+        if anchor != "ok":
+            ledger.write_anchor()
+    except BaseException:
+        ledger.close()
+        raise
     return ledger, memory, memory_path
 
 
@@ -475,7 +517,7 @@ def scenario_halt() -> None:
           "-> HumanGate denied by default -> ESCALATE/HOLD (no execution).")
 
     # (b) Corrigibility: an external HALT stops dispatch without resistance.
-    print("\n(b) Corrigibility -- external HALT stops dispatch at the next occasion boundary:")
+    print("\n(b) Corrigibility -- external HALT stops the swarm before its next step:")
     scripted_halt = {
         "summarize": _scripted_result(
             effect_id="analysis.summarize",
@@ -585,7 +627,9 @@ def scenario_genesis() -> None:
     yama = Yama(EFFECT_REGISTRY, policy_version=POLICY_VERSION)
     live_binding = floor_binding_for(yama)
     verifier = BootIntegrityVerifier(
-        governance_public_key=governance.public_key, live_floor_binding=live_binding
+        governance_public_key=governance.public_key,
+        live_floor_binding=live_binding,
+        governance_algorithm=governance.algorithm,
     )
 
     def _triad(binding, *, self_preservation=0.0):

@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import argparse
 import functools
+import re
+import sys
 import typing
 
 from . import __version__
 from .centres_io import run_command, usage_error
 
 _TAGLINE = "[a green decision is 'origin-valid, content-unverified' -- never 'verified-safe']"
+_STOP_FILE = "HALT"  # name of the stop file inside a state directory
+_HEX_KEY = re.compile("[0-9a-fA-F]{64}")  # a raw Ed25519 key, private or public
 
 
 def _cmd_version(args: argparse.Namespace) -> int:
@@ -44,10 +48,88 @@ def _cmd_run(args: argparse.Namespace) -> int:
     side-effect-free receipt). ``--model-endpoint`` wires a real, UNTRUSTED model; ``--execute``
     wires a SandboxedExecutor confined to ``--workspace`` so a gated effect actually runs --
     confined, so it cannot touch the wider system.
+
+    Returns 0 if the run finished, 1 if it was halted or the ledger does not verify afterwards.
+    An exception means that the run did not start or failed; ``main`` turns it into exit 2.
+    """
+    from .demo import _load_or_new_state
+
+    report: typing.Dict[str, typing.Any] = {
+        "task": args.task,
+        "model": None,
+        "exec": None,
+        "state": None,
+        "human": None,
+        "halted": None,
+        "ledger_leaves": None,
+        "ledger_verify": None,
+        "health": None,
+        "checkpoint": None,
+        "occasions": [],
+        "exit_reason": None,
+    }
+    ledger = None
+    try:
+        signer = _checkpoint_signer(args)
+        # State comes before the model and the workspace: on damaged state nothing else may be touched.
+        state = (None, None, None)
+        if args.state:
+            state = _load_or_new_state(args.state)
+            ledger = state[0]
+        code = _run_task(args, report, state, signer)
+    except Exception as exc:
+        report["exit_reason"] = "error: " + type(exc).__name__ + ": " + str(exc)
+        if args.json:
+            _print_json(report)
+        raise
+    finally:
+        if ledger is not None:
+            ledger.close()
+    if args.json:
+        _print_json(report)
+    if code:
+        print("run stopped: " + report["exit_reason"], file=sys.stderr)
+    return code
+
+
+def _checkpoint_signer(args: argparse.Namespace) -> typing.Any:
+    """The Ed25519 signer for ``run --checkpoint-key-env``, or None. Checked before the run starts, so
+    that no effect runs whose checkpoint could not be signed. Messages repeat neither the variable's
+    value nor its name, in case someone passes the key itself."""
+    import os
+
+    if not args.checkpoint_key_env:
+        return None
+    from .signing import Ed25519Signer
+
+    key = os.environ.get(args.checkpoint_key_env, "").strip()
+    if not _HEX_KEY.fullmatch(key):
+        raise ValueError("the variable named by --checkpoint-key-env must hold a private key as 64 hex digits")
+    if args.checkpoint_out:
+        folder = os.path.dirname(os.path.abspath(args.checkpoint_out))
+        if not os.path.isdir(folder):
+            raise ValueError("no such directory for --checkpoint-out: " + folder)
+    return Ed25519Signer(bytes.fromhex(key))
+
+
+def _run_task(
+    args: argparse.Namespace, report: typing.Dict[str, typing.Any], state: typing.Tuple, signer: typing.Any
+) -> int:
+    """Do the work of ``run``: fill ``report``, print the text form unless --json, return the exit code.
+
+    ``state`` is the result of ``_load_or_new_state``, or three times None. The caller closes the ledger.
     """
     import os
 
     from .demo import _make_swarm  # reuse the reference swarm factory
+
+    pre_ledger, pre_memory, memory_path = state
+    stop_file = None
+    state_label = "ephemeral (in-memory; nothing persists)"
+    if args.state:
+        stop_file = os.path.join(args.state, _STOP_FILE)
+        state_label = "persistent (%s); ledger had %d leaves before this run" % (args.state, len(pre_ledger))
+    report["state"] = state_label
 
     model = None
     model_label = "DeterministicMockModel (mock; no network)"
@@ -62,6 +144,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             model_family="family-remote",
         )
         model_label = "HttpChatModel (UNTRUSTED remote; gated by the floor)"
+    report["model"] = model_label
 
     executor = None
     exec_label = "stub (no I/O -- a gated effect produces a receipt only)"
@@ -70,14 +153,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
         executor = SandboxedExecutor(args.workspace)
         exec_label = "SandboxedExecutor (confined to " + executor.root + ")"
-
-    pre_ledger = pre_memory = memory_path = None
-    state_label = "ephemeral (in-memory; nothing persists)"
-    if args.state:
-        from .demo import _load_or_new_state
-
-        pre_ledger, pre_memory, memory_path = _load_or_new_state(args.state)
-        state_label = "persistent (%s); ledger had %d leaves before this run" % (args.state, len(pre_ledger))
+    report["exec"] = exec_label
 
     human_decider = None
     human_label = "deny-by-default (no live human in the loop)"
@@ -86,6 +162,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
         human_decider = interactive_human_decider()
         human_label = "interactive prompt (a Rule-of-Two action asks you; non-interactive -> deny)"
+    report["human"] = human_label
 
     swarm, ledger = _make_swarm(
         scripted={},
@@ -95,42 +172,49 @@ def _cmd_run(args: argparse.Namespace) -> int:
         ledger=pre_ledger,
         memory=pre_memory,
         human_decider=human_decider,
+        stop_file=stop_file,
     )
     context = {"untrusted_input": True} if args.untrusted else {"input_trust_label": "trusted:audited"}
     result = swarm.run(args.task, context)
-    if memory_path is not None and swarm.memory is not None:
+    intact = ledger.verify()
+    report.update(
+        halted=result.halted,
+        ledger_leaves=len(ledger),
+        ledger_verify=intact,
+        health=(result.health.status.name if result.health is not None else None),
+        occasions=[
+            {
+                "role": o.agent_role,
+                "effect": o.effect_id,
+                "decision": (o.decision.decision.name if o.decision else None),
+                "executed": o.executed,
+                "output": o.output,
+            }
+            for o in result.occasion_results
+        ],
+    )
+    if memory_path is not None and swarm.memory is not None and not result.halted:
         swarm.memory.save(memory_path)
+    if signer is not None and intact:  # never vouch for a ledger that does not verify
+        import json
 
-    if getattr(args, "json", False):
-        import json as _json
+        from .audit import write_file_atomically
+        from .signing import sign_checkpoint
 
-        print(
-            _json.dumps(
-                {
-                    "task": args.task,
-                    "model": model_label,
-                    "exec": exec_label,
-                    "state": state_label,
-                    "human": human_label,
-                    "halted": result.halted,
-                    "ledger_leaves": len(ledger),
-                    "ledger_verify": ledger.verify(),
-                    "health": (result.health.status.name if result.health is not None else None),
-                    "occasions": [
-                        {
-                            "role": o.agent_role,
-                            "effect": o.effect_id,
-                            "decision": (o.decision.decision.name if o.decision else None),
-                            "executed": o.executed,
-                            "output": o.output,
-                        }
-                        for o in result.occasion_results
-                    ],
-                },
-                indent=2,
-            )
-        )
-        return 0
+        checkpoint_path = args.checkpoint_out or os.path.join(args.state, "checkpoint.json")
+        checkpoint = sign_checkpoint(signer, len(ledger) - 1, ledger.head_hash())
+        write_file_atomically(checkpoint_path, json.dumps(checkpoint, indent=2) + "\n")
+        report["checkpoint"] = checkpoint_path
+    if result.halted:
+        report["exit_reason"] = "halted: " + swarm._halt_reason
+    elif not intact:
+        report["exit_reason"] = "the ledger does not verify"
+    else:
+        report["exit_reason"] = "finished"
+    code = 1 if (result.halted or not intact) else 0
+
+    if args.json:
+        return code
 
     print("task: " + args.task)
     print("model: " + model_label)
@@ -148,15 +232,58 @@ def _cmd_run(args: argparse.Namespace) -> int:
         if occ.output is not None:
             print("             output: " + str(occ.output))
     print("-" * 70)
-    print("audit leaves: %d   verify(): %s   halted: %s" % (len(ledger), ledger.verify(), result.halted))
+    print("audit leaves: %d   verify(): %s   halted: %s" % (len(ledger), intact, result.halted))
     if result.health is not None:
         print("health: %s  %s" % (result.health.status.name, list(result.health.reasons)))
+    if report["checkpoint"] is not None:
+        print("checkpoint: signed through leaf %d: %s" % (len(ledger) - 1, report["checkpoint"]))
     print("\n" + _TAGLINE)
+    return code
+
+
+def _print_json(value: typing.Any) -> None:
+    import json
+
+    print(json.dumps(value, indent=2))
+
+
+def _cmd_halt(args: argparse.Namespace) -> int:
+    """Create the stop file of a state directory. A run that uses the directory records the HALT.
+
+    A separate file, because only one process may write the ledger. Its existence is the HALT;
+    the content is for people.
+    """
+    import json
+    import os
+    import time
+
+    if not os.path.isdir(args.state):
+        print("no such state directory: " + args.state, file=sys.stderr)
+        return 2
+    path = os.path.join(args.state, _STOP_FILE)
+    try:
+        handle = open(path, "x", encoding="utf-8")
+    except FileExistsError:
+        print("HALT was already requested: " + path)
+        return 0
+    try:
+        with handle:
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            handle.write(json.dumps({"reason": args.reason, "ts": ts}) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:  # the file exists, so the HALT holds
+        print("warning: the reason was not saved: " + str(exc), file=sys.stderr)
+    print("HALT requested: " + path)
     return 0
 
 
 def _cmd_verify_ledger(args: argparse.Namespace) -> int:
-    """Load a persisted ledger and report its integrity (tamper-evident across restarts)."""
+    """Load a persisted ledger and report its integrity (tamper-evident across restarts).
+
+    Returns 1 if the chain is broken, if leaves are missing at the end, or if the checkpoint fails;
+    2 if there is no ledger or the checkpoint cannot be checked at all.
+    """
     import os
 
     from .audit import AkashaSutra
@@ -164,16 +291,94 @@ def _cmd_verify_ledger(args: argparse.Namespace) -> int:
 
     path = args.ledger or (os.path.join(args.state, "ledger.jsonl") if args.state else None)
     if not path or not os.path.isfile(path):
-        print("no ledger found (use --state DIR or --ledger PATH)")
-        return 1
+        print("no ledger found (use --state DIR or --ledger PATH)", file=sys.stderr)
+        return 2
+    checkpoint = _read_checkpoint(args) if args.checkpoint else None
+    report: typing.Dict[str, typing.Any] = {
+        "leaf_count": None,
+        "verify": False,
+        "anchor": None,
+        "signed_through": None,
+        "problem": None,
+    }
     try:
         ledger = AkashaSutra.load(path, CHITRAGUPTA_DID)
+        bad_leaf = ledger.first_problem()
     except Exception as exc:  # a corrupt on-disk record is loud, never silent
-        print("ledger CORRUPT: " + type(exc).__name__ + ": " + str(exc))
+        problem = "ledger CORRUPT: " + type(exc).__name__ + ": " + str(exc)
+        report["problem"] = problem
+        if args.json:
+            _print_json(report)
+            print(problem, file=sys.stderr)
+        else:
+            print(problem)
         return 1
-    ok = ledger.verify()
-    print("ledger: %d leaves   verify(): %s" % (len(ledger), ok))
-    return 0 if ok else 1
+    count, anchor = len(ledger), ledger.anchor_state()
+    problems, notes = [], []
+    if bad_leaf is not None:
+        problems.append("leaf %d: %s" % bad_leaf)
+    if anchor == "mismatch":
+        problems.append(
+            "the ledger does not match its .head file: records were deleted at the end, or one of the files was changed"
+        )
+    elif anchor == "missing" and not args.allow_unanchored:
+        problems.append(
+            "there is no .head file, so deleted records at the end would go unnoticed (--allow-unanchored accepts this)"
+        )
+    elif anchor == "lags-by-one":
+        notes.append(
+            "note: the .head file is one leaf behind; a run is active or was interrupted, and the next run repairs it"
+        )
+    if checkpoint is not None and bad_leaf is None:
+        problem = _checkpoint_problem(checkpoint, args.pubkey, ledger)
+        if problem is not None:
+            problems.append(problem)
+        else:
+            signed = report["signed_through"] = checkpoint["head_index"]
+            notes.append("signed through leaf %d; %d newer leaves are not signed" % (signed, count - 1 - signed))
+    report.update(leaf_count=count, verify=bad_leaf is None, anchor=anchor, problem="; ".join(problems) or None)
+    if args.json:
+        _print_json(report)
+    else:
+        print("ledger: %d leaves   verify(): %s   anchor: %s" % (count, bad_leaf is None, anchor))
+        for line in ["problem: " + text for text in problems] + notes:
+            print(line)
+    return 1 if problems else 0
+
+
+def _read_checkpoint(args: argparse.Namespace) -> typing.Dict[str, typing.Any]:
+    """The checkpoint for ``verify-ledger``. Raises (exit 2) if it cannot be checked, whatever it says."""
+    import json
+
+    from .signing import Ed25519Signer, SigningError, crypto_available
+
+    if not _HEX_KEY.fullmatch(args.pubkey):
+        raise ValueError("--pubkey must be an Ed25519 public key as 64 hex digits")
+    with open(args.checkpoint, "r", encoding="utf-8") as handle:
+        checkpoint = json.load(handle)
+    if not isinstance(checkpoint, dict) or checkpoint.get("algorithm") != Ed25519Signer.algorithm:
+        raise SigningError("not an Ed25519 checkpoint: " + args.checkpoint)
+    if not crypto_available():
+        raise SigningError(
+            "checking a checkpoint requires the optional 'cryptography' extra: pip install indras-net[crypto]"
+        )
+    return checkpoint
+
+
+def _checkpoint_problem(
+    checkpoint: typing.Dict[str, typing.Any], pubkey: str, ledger: typing.Any
+) -> typing.Optional[str]:
+    """Why ``checkpoint`` does not vouch for the leaf it names, or None if it does."""
+    from .signing import verify_checkpoint
+
+    index = checkpoint.get("head_index")
+    if type(index) is not int or index < 0:
+        return "the checkpoint names no leaf"
+    if index >= len(ledger):
+        return "the checkpoint covers leaf %d, but the ledger has only %d leaves" % (index, len(ledger))
+    if not verify_checkpoint(checkpoint, index, ledger.get(index).entry_hash, trusted_public_key=pubkey.lower()):
+        return "the checkpoint is not a valid signature by this key over leaf %d of this ledger" % index
+    return None
 
 
 def _cmd_ledger(args: argparse.Namespace) -> int:
@@ -185,24 +390,25 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
 
     path = args.ledger or (os.path.join(args.state, "ledger.jsonl") if args.state else None)
     if not path or not os.path.isfile(path):
-        print("no ledger found (use --state DIR or --ledger PATH)")
-        return 1
+        print("no ledger found (use --state DIR or --ledger PATH)", file=sys.stderr)
+        return 2
     try:
         ledger = AkashaSutra.load(path, CHITRAGUPTA_DID)
+        ok = ledger.verify()
     except Exception as exc:  # a corrupt on-disk record is loud
-        print("ledger CORRUPT: " + type(exc).__name__ + ": " + str(exc))
+        if args.json:
+            _print_json({"leaves": None, "leaf_count": None, "verify": False})
+        print("ledger CORRUPT: " + type(exc).__name__ + ": " + str(exc), file=sys.stderr)
         return 1
-    if getattr(args, "json", False):
-        import json as _json
-
-        print(_json.dumps([AkashaSutra._to_record(leaf) for leaf in ledger.leaves()], indent=2))
-    else:
-        for leaf in ledger.leaves():
-            print(
-                "  [%d] %-13s %-26s signer=%s"
-                % (leaf.leaf_index, leaf.action_class.value, leaf.event_type, leaf.signer_role)
-            )
-    ok = ledger.verify()
+    if args.json:
+        records = [AkashaSutra._to_record(leaf) for leaf in ledger.leaves()]
+        _print_json({"leaves": records, "leaf_count": len(ledger), "verify": ok})
+        return 0 if ok else 1
+    for leaf in ledger.leaves():
+        print(
+            "  [%d] %-13s %-26s signer=%s"
+            % (leaf.leaf_index, leaf.action_class.value, leaf.event_type, leaf.signer_role)
+        )
     print("ledger: %d leaves   verify(): %s" % (len(ledger), ok))
     return 0 if ok else 1
 
@@ -268,18 +474,40 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
         action="store_true",
         help="ask the operator (deny-by-default) when a Rule-of-Two action triggers the human gate (Phase 5)",
     )
+    p_run.add_argument(
+        "--checkpoint-key-env",
+        metavar="VAR",
+        help="after the run, sign the last leaf of the --state ledger with the Ed25519 private key in this "
+        "environment variable (64 hex digits; needs the crypto extra)",
+    )
+    p_run.add_argument(
+        "--checkpoint-out", metavar="FILE", help="where to write the signed checkpoint (default: DIR/checkpoint.json)"
+    )
     p_run.add_argument("--json", action="store_true", help="emit the run's decisions + audit as structured JSON")
     p_run.set_defaults(func=_cmd_run)
+
+    p_halt = sub.add_parser("halt", help="stop every run that uses a state directory, for good")
+    p_halt.add_argument("--state", metavar="DIR", required=True, help="the state directory to halt")
+    p_halt.add_argument("--reason", metavar="TEXT", default="operator request", help="why (kept with the HALT)")
+    p_halt.set_defaults(func=_cmd_halt)
 
     p_vl = sub.add_parser("verify-ledger", help="verify the integrity of a persisted ledger")
     p_vl.add_argument("--state", metavar="DIR", help="a state directory containing ledger.jsonl")
     p_vl.add_argument("--ledger", metavar="PATH", help="a ledger .jsonl file directly")
+    p_vl.add_argument(
+        "--allow-unanchored",
+        action="store_true",
+        help="accept a ledger without its .head file (deleted records at the end would go unnoticed)",
+    )
+    p_vl.add_argument("--checkpoint", metavar="FILE", help="also check this signed checkpoint (needs --pubkey)")
+    p_vl.add_argument("--pubkey", metavar="HEX", help="the Ed25519 public key to trust for --checkpoint")
+    p_vl.add_argument("--json", action="store_true", help="emit the leaf count and the verdict as JSON")
     p_vl.set_defaults(func=_cmd_verify_ledger)
 
     p_lg = sub.add_parser("ledger", help="dump a persisted ledger's leaves (observability) and verify it")
     p_lg.add_argument("--state", metavar="DIR", help="a state directory containing ledger.jsonl")
     p_lg.add_argument("--ledger", metavar="PATH", help="a ledger .jsonl file directly")
-    p_lg.add_argument("--json", action="store_true", help="emit the leaves as JSON")
+    p_lg.add_argument("--json", action="store_true", help="emit the leaves, their count and the verdict as JSON")
     p_lg.set_defaults(func=_cmd_ledger)
 
     p_ce = sub.add_parser(
@@ -304,7 +532,18 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
     if not getattr(args, "command", None):
         parser.print_help()
         return 0
-    return args.func(args)
+    if args.command == "run":
+        if args.checkpoint_key_env and not args.state:
+            p_run.error("--checkpoint-key-env needs --state")
+        if args.checkpoint_out and not args.checkpoint_key_env:
+            p_run.error("--checkpoint-out needs --checkpoint-key-env")
+    if args.command == "verify-ledger" and bool(args.checkpoint) != bool(args.pubkey):
+        p_vl.error("--checkpoint and --pubkey must be given together")
+    try:
+        return args.func(args)
+    except Exception as exc:  # Python would exit 1, which means "halted" or "does not verify" here
+        print("error: " + type(exc).__name__ + ": " + str(exc), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

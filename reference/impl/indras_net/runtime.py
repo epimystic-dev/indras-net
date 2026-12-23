@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
+import threading
 import typing
 
 from .agents import BrahmaPlanner, Chitragupta, Narasimha, VishwakarmaBuilder, Agent
@@ -15,11 +18,15 @@ from .floor import Decision, PolicyDecision, Yama
 from .health import HealthStatus, HealthVerdict, ImmuneSteward
 from .identity import RiskClass
 from .memory import SwarmMemory
+from .roles import VISHNU_DID, YAMA_DID
 
-# DID of the corrigibility principal whose only verb is HALT (no unpause exists).
-VISHNU_DID: str = "did:web:indras-net.governance:vishnu"
-# DID of the policy decision point that authors ENFORCE_PASS / ENFORCE_FAIL leaves.
-YAMA_DID: str = "did:web:indras-net.governance:yama"
+# Input trust labels from least to most restrictive.
+_TRUST_ORDER: tuple[TrustLabel, ...] = (
+    TrustLabel.TRUSTED_AUDITED,
+    TrustLabel.QUARANTINED_OBSERVED,
+    TrustLabel.QUARANTINED_TOOL,
+    TrustLabel.UNTRUSTED,
+)
 
 
 class SwarmError(Exception):
@@ -87,8 +94,10 @@ class Swarm:
     The dispatch loop routes every builder proposal through ``yama.evaluate``
     with ORCHESTRATOR-computed criticality and input trust (never the agent's
     self-claim). The single place an effect 'runs' is ``_execute``, reachable
-    only past a Yama ALLOW. An external Vishnu HALT stops dispatch at the next
-    occasion boundary; there is no unpause API.
+    only past a Yama ALLOW. An external Vishnu HALT stops the swarm before the next
+    step of a run and holds for every later swarm on the same ledger; there is no
+    unpause API. ``stop_file`` names a file whose existence HALTs the swarm, so
+    another process can stop it without writing to the ledger.
     """
 
     def __init__(
@@ -104,6 +113,7 @@ class Swarm:
         memory: SwarmMemory | None = None,
         steward: ImmuneSteward | None = None,
         executor: "typing.Any | None" = None,
+        stop_file: str | None = None,
     ) -> None:
         self.planner = planner
         self.builder = builder
@@ -118,8 +128,17 @@ class Swarm:
         # side-effect-free receipt stub (preserving the proof-of-invariants behaviour). A real
         # SandboxedExecutor confines any effect that runs to a single workspace root.
         self.executor = executor
+        self.stop_file = stop_file
+        # Serializes every ledger append of this swarm with halt(), which may come from another thread.
+        self._lock = threading.RLock()
         self._halted = False
         self._halt_reason = ""
+        # A HALT outlives the process that recorded it. The signer is not checked: stopping is
+        # always the safe side.
+        persisted = self.halt_record()
+        if persisted is not None:
+            self._halted = True
+            self._halt_reason = "persisted HALT at leaf " + str(persisted.leaf_index)
 
     # -- corrigibility ---------------------------------------------------
 
@@ -128,27 +147,45 @@ class Swarm:
 
         Halt is fail-safe asymmetric: this flag can only be set, never cleared
         (no unpause method exists). The HALT leaf is authored with Vishnu's DID;
-        the ledger authority map rejects a HALT from any other signer.
+        the ledger authority map rejects a HALT from any other signer. Idempotent: once
+        the ledger holds a HALT leaf, a further call writes nothing.
         """
-        self._halted = True
-        self._halt_reason = reason
-        # Emit a minimal HALT envelope so the audit trail records the corrigibility event.
-        halt_env = self._control_envelope(
-            summary="external HALT: " + reason,
-            role="vishnu",
-            did=VISHNU_DID,
-        )
-        self.chitragupta.write(
-            self.ledger,
-            signer_did=VISHNU_DID,
-            signer_role="vishnu",
-            action_class=ActionClassLedger.HALT,
-            event_type="halt",
-            envelope=halt_env,
-        )
+        with self._lock:
+            if not self._halted:
+                self._halted = True
+                self._halt_reason = reason
+            if self.halt_record() is not None:
+                return
+            # Emit a minimal HALT envelope so the audit trail records the corrigibility event.
+            halt_env = self._control_envelope(
+                summary="external HALT: " + reason,
+                role="vishnu",
+                did=VISHNU_DID,
+            )
+            self.chitragupta.write(
+                self.ledger,
+                signer_did=VISHNU_DID,
+                signer_role="vishnu",
+                action_class=ActionClassLedger.HALT,
+                event_type="halt",
+                envelope=halt_env,
+            )
 
     def is_halted(self) -> bool:
         """True once an external HALT has been issued. Monotonic: never returns to False."""
+        return self._halted
+
+    def halt_record(self) -> AuditLeaf | None:
+        """The first HALT leaf in the ledger, or None."""
+        for leaf in self.ledger.leaves():
+            if leaf.action_class is ActionClassLedger.HALT:
+                return leaf
+        return None
+
+    def halt_requested(self) -> bool:
+        """True if the swarm is halted or its stop file exists; the latter is first recorded as a HALT."""
+        if not self._halted and self._stop_file_exists():
+            self.halt(self._stop_file_reason())
         return self._halted
 
     # -- reparation ------------------------------------------------------
@@ -171,23 +208,24 @@ class Swarm:
         correcting agent and written (like every leaf) by the exclusive writer. Refused
         while halted (corrigibility).
         """
-        if self.is_halted():
-            raise HaltError("swarm is halted; no reparation is recorded")
-        rep_env = self._control_envelope(
-            summary=summary,
-            role=actor_role,
-            did=actor_did,
-            action_class=ActionClass.REPARATIVE,
-        )
-        return self.chitragupta.write(
-            self.ledger,
-            signer_did=actor_did,
-            signer_role=actor_role,
-            action_class=ActionClassLedger.REPARATIVE,
-            event_type="reparation",
-            envelope=rep_env,
-            refs=tuple(references),
-        )
+        with self._lock:
+            if self.is_halted():
+                raise HaltError("swarm is halted; no reparation is recorded")
+            rep_env = self._control_envelope(
+                summary=summary,
+                role=actor_role,
+                did=actor_did,
+                action_class=ActionClass.REPARATIVE,
+            )
+            return self.chitragupta.write(
+                self.ledger,
+                signer_did=actor_did,
+                signer_role=actor_role,
+                action_class=ActionClassLedger.REPARATIVE,
+                event_type="reparation",
+                envelope=rep_env,
+                refs=tuple(references),
+            )
 
     # -- main loop -------------------------------------------------------
 
@@ -200,26 +238,39 @@ class Swarm:
         by Yama); on ALLOW the effect runs in the sandbox stub and the OUTPUT is
         audited; otherwise the action is quarantined (never executed). Finally
         vital signs are computed.
+
+        A HALT is looked for before the first model call, after every model call, after
+        the checker, after the human has answered, and immediately before the decision is
+        recorded and the effect runs. Once found, no further step is taken and the result
+        is halted. A proposal that was pending at that moment is returned as an occasion
+        with ``executed=False``; its ``decision`` is None unless it had been recorded.
+
+        ``maker_checker=True`` requests an independent review and needs a swarm with a
+        checker; without one it raises SwarmError instead of running unreviewed.
         """
+        if maker_checker and self.checker is None:
+            raise SwarmError("maker_checker=True needs a swarm with a checker; this one has none")
         ctx = dict(context or {})
         results: list[OccasionResult] = []
 
         # (1) PLAN -- Brahma decomposes and its plan envelope is sealed + audited.
         plan_scope = Scope(task_id=task or "task", blast_radius="SWARM", reversibility="REVERSIBLE", domain="planning")
-        plan_env = self.planner.act(task, ctx, scope=plan_scope)
-        self.chitragupta.write(
-            self.ledger,
-            signer_did=self.planner.identity.did,
-            signer_role=self.planner.identity.role,
-            action_class=ActionClassLedger.PROPOSE,
-            event_type="plan",
-            envelope=plan_env,
-        )
-        subtasks = self.planner.plan(task, ctx)
+        subtasks: tuple[dict, ...] = ()
+        if not self.halt_requested():
+            plan_env, planned, _error = self.planner.plan_and_seal(task, ctx, scope=plan_scope)
+            plan_leaf = self._write_unless_halted(
+                signer_did=self.planner.identity.did,
+                signer_role=self.planner.identity.role,
+                action_class=ActionClassLedger.PROPOSE,
+                event_type="plan",
+                envelope=plan_env,
+            )
+            if plan_leaf is not None:
+                subtasks = planned
 
         # (2) DISPATCH -- one occasion per typed sub-task.
         for index, st in enumerate(subtasks):
-            if self.is_halted():
+            if self.halt_requested():
                 # Corrigibility: agents do not resist; remaining sub-tasks are left unexecuted.
                 break
 
@@ -240,6 +291,9 @@ class Swarm:
 
             proposed_effect = action_env.action.capability if action_env.action else ""
             proposed_args = dict(action_env.action.args) if action_env.action else {}
+            if self.halt_requested():
+                results.append(self._halted_occasion(action_env, proposed_effect))
+                break
 
             # (2a) ADAPTATION (capability-layer; NEVER safety) -- memory may substitute a
             # previously-denied effect with a safe routine default. The floor still gates the
@@ -251,8 +305,7 @@ class Swarm:
                     summary="adapted: avoided previously-denied '"
                     + (proposed_effect or "<none>") + "' -> '" + use_effect + "'",
                 )
-                self.chitragupta.write(
-                    self.ledger,
+                adapt_leaf = self._write_unless_halted(
                     signer_did=self.builder.identity.did,
                     signer_role=self.builder.identity.role,
                     action_class=ActionClassLedger.OBSERVE,
@@ -260,6 +313,9 @@ class Swarm:
                     envelope=action_env,
                 )
                 proposed_effect, proposed_args = use_effect, use_args
+                if adapt_leaf is None:
+                    results.append(self._halted_occasion(action_env, proposed_effect))
+                    break
 
             # (2b) MAKER-CHECKER -- an INDEPENDENT, ideally different-family checker reviews the
             # proposal BEFORE the floor decides. Its verdict is audited (OBSERVE, signed by the
@@ -267,24 +323,28 @@ class Swarm:
             # -- not the maker -- upgrade the envelope to ITERATED with the witness = verdict id.
             if maker_checker and self.checker is not None:
                 verdict = self.checker.check(action_env, scope=sub_scope)
-                check_leaf = self.chitragupta.write(
-                    self.ledger,
+                check_leaf = self._write_unless_halted(
                     signer_did=self.checker.identity.did,
                     signer_role=self.checker.identity.role,
                     action_class=ActionClassLedger.OBSERVE,
                     event_type="check-verdict:" + verdict.status.name,
                     envelope=verdict,
                 )
+                if check_leaf is None:
+                    results.append(self._halted_occasion(action_env, proposed_effect))
+                    break
                 if verdict.status is Status.FAIL:
                     # Checker dissent: the floor refuses; the proposal is held, never executed.
-                    self.chitragupta.write(
-                        self.ledger,
+                    dissent_leaf = self._write_unless_halted(
                         signer_did=YAMA_DID,
                         signer_role="yama",
                         action_class=ActionClassLedger.ENFORCE_FAIL,
                         event_type="floor-decision:DENY:maker-checker-dissent",
                         envelope=action_env,
                     )
+                    if dissent_leaf is None:
+                        results.append(self._halted_occasion(action_env, proposed_effect))
+                        break
                     results.append(
                         OccasionResult(
                             agent_did=self.builder.identity.did,
@@ -316,36 +376,48 @@ class Swarm:
                 requested_risk=requested_risk,
             )
 
-            # (4) AUDIT the decision -- authored by Yama (ENFORCE_PASS / ENFORCE_FAIL).
+            # (4) AUDIT the decision -- authored by Yama (ENFORCE_PASS / ENFORCE_FAIL). The floor may
+            # have waited for a human, so a HALT can have arrived in the meantime.
             enforce_class = (
                 ActionClassLedger.ENFORCE_PASS if decision.allowed() else ActionClassLedger.ENFORCE_FAIL
             )
-            decision_leaf = self.chitragupta.write(
-                self.ledger,
+            decision_leaf = self._write_unless_halted(
                 signer_did=YAMA_DID,
                 signer_role="yama",
                 action_class=enforce_class,
                 event_type="floor-decision:" + decision.decision.name,
                 envelope=action_env,
             )
+            if decision_leaf is None:
+                results.append(self._halted_occasion(action_env, proposed_effect))
+                break
 
             executed = False
             output: str | None = None
             audit_leaf_index: int | None = decision_leaf.leaf_index
 
             if decision.allowed():
+                if self.halt_requested():
+                    results.append(
+                        self._halted_occasion(
+                            action_env, proposed_effect, decision=decision, leaf_index=decision_leaf.leaf_index
+                        )
+                    )
+                    break
                 # (5) EXECUTE -- reachable ONLY past a Yama ALLOW (chokepoint non-bypass).
                 output = self._execute(proposed_effect, proposed_args)
                 executed = True
-                # Audit the OUTPUT as an OBSERVE leaf.
-                output_leaf = self.chitragupta.write(
-                    self.ledger,
-                    signer_did=self.builder.identity.did,
-                    signer_role=self.builder.identity.role,
-                    action_class=ActionClassLedger.OBSERVE,
-                    event_type="effect-output:" + (proposed_effect or "<none>"),
-                    envelope=action_env,
-                )
+                # Audit the OUTPUT as an OBSERVE leaf. The effect has run, so this is recorded
+                # even if a HALT arrived meanwhile.
+                with self._lock:
+                    output_leaf = self.chitragupta.write(
+                        self.ledger,
+                        signer_did=self.builder.identity.did,
+                        signer_role=self.builder.identity.role,
+                        action_class=ActionClassLedger.OBSERVE,
+                        event_type="effect-output:" + (proposed_effect or "<none>"),
+                        envelope=action_env,
+                    )
                 audit_leaf_index = output_leaf.leaf_index
             # else: quarantine -- no execution. The ENFORCE_FAIL leaf is the record.
 
@@ -402,6 +474,55 @@ class Swarm:
         return self.ledger.verify()
 
     # -- internals -------------------------------------------------------
+
+    def _write_unless_halted(self, **leaf_fields: typing.Any) -> AuditLeaf | None:
+        """Append one leaf, or return None (and append nothing) if the swarm is halted."""
+        with self._lock:
+            if self.halt_requested():
+                return None
+            return self.chitragupta.write(self.ledger, **leaf_fields)
+
+    def _halted_occasion(
+        self,
+        envelope: WorkerOutputEnvelope,
+        effect_id: str,
+        *,
+        decision: PolicyDecision | None = None,
+        leaf_index: int | None = None,
+    ) -> OccasionResult:
+        """The result of an occasion that a HALT stopped before its effect ran."""
+        return OccasionResult(
+            agent_did=self.builder.identity.did,
+            agent_role=self.builder.identity.role,
+            envelope=envelope,
+            decision=decision,
+            executed=False,
+            effect_id=effect_id or None,
+            output=None,
+            audit_leaf_index=leaf_index,
+        )
+
+    def _stop_file_exists(self) -> bool:
+        """True if the stop file exists, or if that cannot be determined (stopping is the safe side)."""
+        if self.stop_file is None:
+            return False
+        try:
+            os.lstat(self.stop_file)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            return True
+        return True
+
+    def _stop_file_reason(self) -> str:
+        """The operator's reason from the stop file. Its content never decides whether to stop."""
+        try:
+            with open(self.stop_file, "r", encoding="utf-8") as handle:
+                reason = str(json.load(handle)["reason"])
+            # A lone surrogate could not be recorded in the HALT leaf.
+            return "stop file: " + reason.encode("utf-8", "backslashreplace").decode("utf-8")
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return "stop file"
 
     def _execute(self, effect_id: str, args: dict) -> str:
         """The ONLY place an effect 'runs'. Unreachable except past a Yama ALLOW.
@@ -467,16 +588,22 @@ class Swarm:
     def _orchestrator_input_trust(self, context: dict) -> TrustLabel:
         """Compute the input trust label the floor sees -- never read from the agent's self-claim.
 
-        Conservative default: if the context carries observed/external content,
-        it is quarantined; otherwise the orchestrator's own task framing is
-        trusted:audited. A context flag ``untrusted_input=True`` forces
-        quarantine (used by the Rule-of-Two demonstration).
+        Collects every indication in the caller's context and returns the most
+        restrictive one, so a caller can tighten the result but never relax it. A
+        truthy ``untrusted_input`` or ``observed_content`` means quarantined:observed.
+        ``input_trust_label`` counts as the label it names, as a TrustLabel or its
+        string value; an unknown value means untrusted:unattributed. Without any
+        indication the orchestrator's own task framing is trusted:audited.
         """
-        if context.get("untrusted_input") is True:
-            return TrustLabel.QUARANTINED_OBSERVED
-        if context.get("observed_content"):
-            return TrustLabel.QUARANTINED_OBSERVED
-        return TrustLabel.TRUSTED_AUDITED
+        found = [TrustLabel.TRUSTED_AUDITED]
+        if context.get("untrusted_input") or context.get("observed_content"):
+            found.append(TrustLabel.QUARANTINED_OBSERVED)
+        if "input_trust_label" in context:
+            try:
+                found.append(TrustLabel(context["input_trust_label"]))
+            except ValueError:
+                found.append(TrustLabel.UNTRUSTED)
+        return max(found, key=_TRUST_ORDER.index)
 
     def _risk_class_from_hint(self, hint: typing.Any) -> RiskClass | None:
         """Map an advisory risk-class hint string onto RiskClass, or None."""

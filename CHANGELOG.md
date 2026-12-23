@@ -21,6 +21,58 @@ Nothing yet. Forthcoming work is tracked as **open problems** inside the relevan
 
 ---
 
+## [0.22.0] — 2026-12-24 — *Repairs: the verifier chooses the signature method and key; the approval gate sees every untrusted input and shows the real operation; a HALT is permanent and damaged state is refused; a saved ledger notices deleted records and has one writer at a time*
+
+This release repairs defects in the parts around the floor.
+
+### Breaking
+- **`verify_checkpoint`** needs the keyword argument `trusted_public_key` and accepts `algorithm`, which defaults to `"ed25519"`. A call without the key raises `TypeError`.
+- **`BootIntegrityVerifier`** accepts only Ed25519 genomes by default. A caller that uses the zero-dependency stand-in must pass `governance_algorithm="keyed-sha256-standin"`; otherwise its genomes are refused with `algorithm-mismatch`. An unknown algorithm raises `ValueError`.
+- **The run context's `input_trust_label` now counts.** A caller that sets it to anything except `trusted:audited` gets the human gate for a sensitive, state-changing effect, where the effect ran unattended before. The same holds for any truthy `untrusted_input`; only the literal `True` counted before.
+- **`Swarm.run(..., maker_checker=True)`** raises `SwarmError` if the swarm has no checker.
+- **Exit codes of `indras-net run`.** 0: the run finished and the ledger verifies; a refusal by the floor still counts as finished. 1: halted, or the ledger does not verify afterwards. 2: refused to start, usage error or unexpected error. It exited 0 in all of these cases before, except for a crash (1) and a usage error (2).
+- **A ledger that contains a HALT blocks its state directory for good.** `run` exits 1 there. To continue, use a new state directory.
+- **`run` refuses state that fails verification** or a `memory.json` that cannot be read, with exit 2. It ran on both a damaged ledger and a halted one before.
+- **`AkashaSutra.load` is read-only by default.** Pass `writable=True` to append; otherwise `append` raises `AuditError`. A writable ledger holds a lock, so call `close()` or use it in a `with` statement. A second writer gets `LedgerLockedError`, and a second `run` on the same state directory exits 2.
+- **`AkashaSutra(..., path=...)`** raises `AuditError` if the file already holds records, or if it is missing or empty although its anchor counts some. `overwrite=True` starts anew.
+- **`verify-ledger` exits 1 if the ledger has no `.head` file**, as every ledger from 0.20.0 or earlier. Check such a ledger with `--allow-unanchored`; the next `run` creates the file. `OPERATOR.md` describes the upgrade. Do not use an older version on the directory afterwards.
+- **The default role identifiers in `audit.py`** are now those of the runtime, `did:web:indras-net.governance:yama` and `...:vishnu`, instead of `did:web:indras-net.roles:...`. `verify()` also checks them, so a ledger that a program wrote with the old defaults needs the old identifiers as `authority`.
+- **A saved record** must have exactly the hashed fields plus `entry_hash`, each with its exact type and only once; anything else raises `TamperError`. `append` refuses a leaf that could not be loaded again, such as one with a number in `refs`.
+- **`ledger --json`** prints an object, `{"leaves": [...], "leaf_count": N, "verify": bool}`, instead of an array followed by text.
+- **"No ledger found"** goes to stderr and exits 2 instead of 1. Other messages that are not the requested result also go to stderr, and every command exits 2 on an unexpected error.
+
+### Fixed
+- **A persona genome or a signed checkpoint could be forged with public information only.** The verifier used the algorithm that the document named, so a forger who named the keyless stand-in instead of Ed25519 needed nothing but the operator's public key. A checkpoint was even checked against the public key it carried itself. Now the verifying side states the algorithm and the key, and a document that names others is rejected. If the `crypto` extra is missing, an Ed25519 signature counts as invalid; `crypto_available()` tells "invalid" from "cannot check". Regression tests: `test_signature_pinning.py`.
+- **Input marked as untrusted could skip human approval.** The orchestrator ignored `input_trust_label`, the key that the CLI, the demo and the tests set. Now every indication in the context counts and the most restrictive one wins, so a caller can tighten the result but never relax it; an unknown label means `untrusted:unattributed`. Regression tests: `test_input_trust.py`.
+- **The approval prompt did not say what was being approved.** It named only the kind of effect. Now it shows the agent, the risk, the trust label of the input, the content addresses and the complete arguments, with control characters and non-ASCII text escaped. Arguments longer than 20,000 characters are denied without asking, never shortened. Regression tests: `test_humangate.py`.
+- **A requested independent review was skipped silently** when the swarm had no checker; see Breaking.
+- **A HALT was forgotten when the process ended.** The next run on the same saved state executed effects, although the HALT leaf was still in the ledger. Now a swarm reads the HALT back from its ledger and starts halted.
+- **A HALT during a run did not prevent the effect.** It was checked only once, before the builder's model call. Now it is checked before the first model call, after every model call, after the checker, after the human has answered, and immediately before the decision is recorded and the effect runs. A halted swarm asks no model and writes no plan.
+- **`run` executed effects on a ledger that it knew to be damaged, and exited 0;** see Breaking. A damaged `memory.json` ended in a traceback.
+- **`ledger --json` never printed valid JSON;** see Breaking.
+- **`halt()` from another thread could break the hash chain.** The swarm now serializes its appends with `halt()`, and a second `halt()` adds no leaf.
+- **A run asked the model four times for two answers.** The planner now derives its envelope and its sub-tasks from one reply, so a run makes two calls. Regression tests for the last six: `test_restart_safety.py`.
+- **Deleting the newest ledger records, or all of them, went unnoticed,** because what remains is a valid chain. Every append now updates the anchor `<ledger>.head`, which holds the number of leaves and the hash of the last one. `verify-ledger` exits 1 and `run` exits 2 if it does not match.
+- **Opening an existing ledger with the constructor erased it;** see Breaking.
+- **Two overlapping runs on one state directory broke the ledger for good,** while each reported success. A run now holds an operating-system lock, which ends with its process.
+- **A swarm on a ledger with default settings crashed at its first decision,** because two modules defined different identifiers for the policy role. The new `roles.py` defines them once.
+- **Extra fields in a saved record were accepted** although the hash does not cover them; see Breaking.
+- **A failed disk write broke the saved chain.** The leaf stayed in memory, so everything saved afterwards referred to a leaf that was not in the file. Now a leaf is saved first, a failed write is cut off again, and appending is atomic for threads.
+- **`verify()` accepted a policy decision or a HALT signed by any role.** It now checks the author. Regression tests for these: `test_ledger_hardening.py`.
+
+### Added
+- `floor.render_operation(effect_id, context)` builds the text of the approval prompt, for use in other `HumanGate` transports. The context passed to a transport gains `agent_did`, `agent_role`, `input_trust_label` and `policy_version`.
+- `PolicyDecision.human_decision` holds the gate's answer, `"APPROVE"` or `"DENY"`, or `None` if the gate was not asked or gave neither.
+- `indras-net halt --state DIR [--reason TEXT]` stops every run that uses the state directory. It creates the stop file `DIR/HALT`; `Swarm(..., stop_file=PATH)` offers the same to programs.
+- `Swarm.halt_record()` returns the HALT leaf of the ledger or `None`; `Swarm.halt_requested()` also looks for the stop file. `BrahmaPlanner.plan_and_seal()` plans with one model call.
+- `verify-ledger --json`, and `exit_reason` in `run --json`.
+- `AkashaSutra.first_problem()` returns the first bad leaf and what is wrong with it, and `verify-ledger` prints it. `AkashaSutra.anchor_state()` and `write_anchor()` give access to the anchor.
+- Signed checkpoints on the command line, with the `crypto` extra: `run --state DIR --checkpoint-key-env VAR [--checkpoint-out FILE]` signs the last leaf with an Ed25519 key, and `verify-ledger --checkpoint FILE --pubkey HEX` checks it. The operator guide recommended such a checkpoint before, but no command could create or check one. `OPERATOR.md` explains keys and storage.
+
+`__version__` → 0.22.0.
+
+---
+
 ## [0.21.0] — 2026-12-24 — *Whom do the agents follow? A reader for quiet centres*
 
 "No jewel is the center" was a principle that nothing measured. The vital signs count how evenly agents **speak**; this

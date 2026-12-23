@@ -63,6 +63,7 @@ def _verifier(yama: Yama, signer) -> BootIntegrityVerifier:
     return BootIntegrityVerifier(
         governance_public_key=signer.public_key,
         live_floor_binding=floor_binding_for(yama),
+        governance_algorithm=signer.algorithm,
     )
 
 

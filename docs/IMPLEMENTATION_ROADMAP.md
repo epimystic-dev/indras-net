@@ -16,8 +16,8 @@ The reference implementation (`reference/impl/`) is a **runnable harness that pr
 | Safety invariants — floor non-bypass, deny-default, capability confinement, tamper-evident audit, exclusive-writer, honesty-form, HALT, Rule-of-Two | ✅ **real & proven** | the test suite (the invariant spine) |
 | The model | 🟢 **Phase 1 — real adapter (optional)** | `HttpChatModel` (untrusted, vendor-neutral) over any chat-completions HTTP API; a malicious proposal is still denied; the mock stays the default |
 | Effect execution (the "hands") | 🟢 **Phase 2 — sandboxed (optional)** | `SandboxedExecutor`: path-confined, no network/subprocess, red-team-hardened; the receipt stub stays the default |
-| Persistence | 🟢 **Phase 3 — durable (optional)** | `AkashaSutra.load`/`path` (JSONL, fsync'd) + `SwarmMemory.save`/`load`; the chain stays tamper-evident across restarts; in-memory is still the default |
-| Cryptographic signing (the "lock") | 🟢 **Phase 4 — real (optional extra)** | `signing.Ed25519Signer` (real detached signatures; `pip install indras-net[crypto]`) + a signed-head checkpoint that detects a ledger rewrite; the keyed-hash stand-in stays the zero-dep default |
+| Persistence | 🟢 **Phase 3 — durable (optional)** | `AkashaSutra.load`/`path` (JSONL, fsync'd) + `SwarmMemory.save`/`load`; the chain stays tamper-evident across restarts, an anchor file reveals deleted records, and a lock admits one writer (v0.21); in-memory is still the default |
+| Cryptographic signing (the "lock") | 🟢 **Phase 4 — real (optional extra)** | `signing.Ed25519Signer` (real detached signatures; `pip install indras-net[crypto]`) + a signed-head checkpoint that detects a ledger rewrite (`run --checkpoint-key-env`, `verify-ledger --checkpoint`, v0.21); the keyed-hash stand-in stays the zero-dep default |
 | Human-in-the-loop gate | 🟢 **Phase 5 — real transport (optional)** | `HumanGate` takes a pluggable decider; `interactive_human_decider` prompts the operator (`--human-prompt`); fail-safe (error/non-interactive → deny); deny-by-default stays the default |
 | Packaging / CLI / install / CI | 🟢 **Phase 0 — done** | `pyproject.toml`, an `indras-net` CLI, GitHub Actions green on Python 3.10–3.13 |
 | Config / logging / operator guide | 🟢 **Phase 6 — done** | [`OPERATOR.md`](../OPERATOR.md); `run --json` + `ledger` observability; a standing red-team smoke suite |
@@ -67,7 +67,7 @@ Each phase lists its **goal**, the **work**, and a **gate** — the acceptance c
 ### Phase 4 — Real cryptographic signing & key custody (the lock becomes real)
 - **Goal:** origin/integrity proofs become real signatures, not keyed hashes.
 - **Work:** replace `canon.detached_sig` with real **Ed25519 detached signatures**; keys generated/held **outside the model layer**; capability grants/VCs signed. A vetted open-source crypto library ships as an **optional extra** (offline/mock path stays zero-dep).
-- **Gate:** a forged signature is rejected; a tampered envelope fails verification; self-issued grants still denied; a structural test confirms the model layer cannot reach the signing keys.
+- **Gate:** a forged signature is rejected; a tampered envelope fails verification; self-issued grants still denied; a structural test confirms the model layer cannot reach the signing keys; the verifying side chooses the algorithm and the key, so a document cannot name the forgeable stand-in or its own key (v0.21).
 
 ### Phase 5 — Human-in-the-loop gate transport (Rule-of-Two becomes real)
 - **Goal:** consequential actions actually wait for a human.
@@ -94,7 +94,7 @@ After the executable build, the next work is chosen strictly by the architecture
 ### Phase 7 — Signed, boot-checked genome *(done — the floor is non-strippable by construction)*
 - **Goal:** make floor-stripping non-bootable rather than merely forbidden (the structural answer to misevolution).
 - **Work:** `genome.py` — a governance-signed `PersonaTriad` (INVARIANT region: floor binding + corrigibility + zero self-preservation + risk ceiling + accountable human; VARIABLE region: typed grants + dials) and a deterministic, non-LLM, fail-closed `BootIntegrityVerifier` that is the only blessed Identity-from-genome path. The governance plane of role-genesis; the open-ended synthesis engine stays deferred.
-- **Gate:** a clean governance-signed genome boots and drives a real gated run; a floor-stripped / self-preserving / invariant-tampered / variable-edited-without-resign / untrusted-signer / self-issued genome **all fail to boot**; with the real Ed25519 key the genome is unforgeable; all invariant tests stay green (104 → 115).
+- **Gate:** a clean governance-signed genome boots and drives a real gated run; a floor-stripped / self-preserving / invariant-tampered / variable-edited-without-resign / untrusted-signer / self-issued genome **all fail to boot**; with the real Ed25519 key the genome is unforgeable, because the verifier accepts only the algorithm it was configured with (Ed25519 by default) and never the one the genome names (true since v0.21; before that, a genome naming the keyless stand-in could be forged from the public key); all invariant tests stay green (104 → 115).
 
 ### Phase 8 — Welfare-conditioner + standing anti-collusion detector *(done — the restraints the cooperation layer requires)*
 - **Goal:** build the two restraints *before* any multiplicity that could collude — never reward bare agreement; detect the cartel signature. Both are **observe-only** (the detector writes only to the audit fabric; no punishment authority — doc-02 §2.10).
