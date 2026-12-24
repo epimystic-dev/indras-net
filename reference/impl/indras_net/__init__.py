@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 # -- version + protocol constants -----------------------------------------
-__version__: str = "0.22.0"
+__version__: str = "0.23.0"
 SCHEMA_VERSION: str = "1.0.0"
 POLICY_VERSION: str = "1.0.0"
 
@@ -67,7 +67,7 @@ from .model import DeterministicMockModel, ModelAdapter, ModelResult, TrustClass
 from .model_http import HttpChatModel
 
 # -- capability-scoped sandboxed effect execution (Phase 2) ---------------
-from .execution import Executor, SandboxViolation, SandboxedExecutor, StubExecutor
+from .execution import Executor, Refused, SandboxViolation, SandboxedExecutor, StubExecutor
 
 # -- real cryptographic signing (Phase 4; optional 'cryptography' extra) ---
 from .signing import (
@@ -216,6 +216,7 @@ __all__ = [
     "SandboxedExecutor",
     "StubExecutor",
     "SandboxViolation",
+    "Refused",
     "Executor",
     # signing (Phase 4; optional crypto extra)
     "Ed25519Signer",

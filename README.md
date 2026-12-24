@@ -198,10 +198,10 @@ The spine is no longer only on paper. [`reference/impl/`](reference/impl/) is a 
 cd reference/impl && python run_demo.py                        # the 8-scenario demo
 cd reference/impl && python run_demo.py --scenario genesis     # the floor is non-strippable by construction
 cd reference/impl && python run_demo.py --scenario cooperation # cooperation == collusion, demonstrated
-cd reference/impl && python -m unittest -v                     # 221 tests that PROVE the invariants, and those of `centres`
+cd reference/impl && python -m unittest -v                     # the tests that PROVE the invariants, and those of `centres`
 ```
 
-**221 passing tests** demonstrate the guarantees *as code* (more than 170 others check `centres`, a statistical reader, on simulated logs):
+The tests demonstrate the guarantees *as code* (many others check `centres`, a statistical reader, on simulated logs):
 
 - **The core spine** — floor non-bypass (deny-default), audit tamper-evidence (mutating a past leaf flips `verify()`), the exclusive-writer fence, capability confinement, Rule-of-Two escalation to a deny-by-default human gate, FAIL-propagation, and HALT corrigibility with no unpause path.
 - **The adaptation & health subsystems** — a *reparative* correction-ledger that appends after a **preserved** violation rather than erasing it; **maker-checker** (the independent, different-family checker that earns `ITERATED`); **memory** that adapts each interaction yet provably never grants a capability; and the **immune system** that WARNs on monoculture and HALTs on a substrate breach.
@@ -272,7 +272,7 @@ The design is layered. Read [`GLOSSARY.md`](GLOSSARY.md) first if the names are 
 | [`docs/REFERENCES.md`](docs/REFERENCES.md) | empirical anchors, their evidentiary status, the open-source/standards substrate, and a transparent substantiation backlog |
 | [`reference/schemas/`](reference/schemas/) | six machine-readable JSON-Schema wire contracts (envelope · identity · capability · audit · federation · policy) |
 | [`agents/`](agents/) | the instantiated persona triads — the Governance/Meta vertical + functional exemplars |
-| [`CHANGELOG.md`](CHANGELOG.md) | the design evolution (v0.1 → v0.9) |
+| [`CHANGELOG.md`](CHANGELOG.md) | the design evolution, release by release |
 | [`README.ai.md`](README.ai.md) | a dense, structured **machine/AI-optimized** companion to this README |
 | [`OPERATOR.md`](OPERATOR.md) | **how to run the implementation safely** — the trust model, the flags, what *not* to trust, and observability |
 | [`docs/IMPLEMENTATION_ROADMAP.md`](docs/IMPLEMENTATION_ROADMAP.md) | the phased path from reference spine to a downloadable/executable local system (**Phases 0–6 done**) + the restraint-first capability track (**Phases 7–9 done**) |
@@ -301,9 +301,10 @@ indras-net/
 ├─ README.md              ← this file (human-readable)
 ├─ README.ai.md           ← machine/AI-optimized companion
 ├─ GLOSSARY.md            ← role-name → plain-gloss disambiguation (read first)
-├─ CHANGELOG.md           ← design evolution v0.1 → v0.9
+├─ CHANGELOG.md           ← design evolution, release by release
 ├─ AUTHORSHIP.md          ← how this was produced, and by whom
 ├─ LICENSE · NOTICE       ← Apache-2.0
+├─ LICENSE-APACHE-2.0.txt · LICENSE-CC-BY-4.0.txt   ← the full texts of the licences named in LICENSE
 ├─ docs/                  ← 26 architecture documents + REFERENCES.md
 ├─ agents/                ← instantiated persona triads (SOUL / INSTRUCTIONS / IDENTITY)
 └─ reference/

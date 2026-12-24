@@ -2,9 +2,10 @@
 """Capability-layer memory + per-interaction adaptation. Informs proposals; NEVER gates safety.
 
 The smallest honest realization of the directive "continuous self-adaptation through each
-interaction": the swarm records every outcome and, on a repeat, AVOIDS an effect it has seen
+interaction": the swarm records every decided outcome and, on a repeat, AVOIDS an effect it has seen
 denied for the same task pattern -- falling back to a safe, routine default that the floor still
-independently gates.
+independently gates. A proposal held only because the checker's model gave no answer is not recorded:
+that says nothing about the effect.
 
 Hard safety boundary (load-bearing): memory may change WHICH effect a maker proposes; it can
 NEVER grant a capability, lower the floor, or bypass the deterministic gate. The floor adjudicates

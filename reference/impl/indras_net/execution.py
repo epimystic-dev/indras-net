@@ -9,7 +9,9 @@ ONLY past a Yama ALLOW. Confinement is the whole point:
 * there is **no network egress** and **no subprocess / eval / shell** — those handlers
   simply do not exist;
 * any effect without an explicit safe handler is **REFUSED** with no side effect, never
-  improvised.
+  improvised;
+* a file is **never damaged**: a write replaces it whole or leaves it alone, and the version it
+  replaces is kept under ``.indras-net/previous/``, which no proposal can reach.
 
 It is a stdlib-only path-confinement sandbox: strong enough that a *granted* effect cannot
 touch the wider system, and a clean seam for a stronger OS/namespace/WASM sandbox later
@@ -25,12 +27,22 @@ hostile proposal can escape the root, alias a device, zero-fill a file, or crash
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import os
 import typing
+import uuid
+
+from .audit import _retry_while_open
 
 
 class SandboxViolation(Exception):
     """Raised when an effect attempts to act outside its confined workspace."""
+
+
+class Refused(str):
+    """The receipt of an effect that was refused or failed. It does not count as executed; a plain
+    ``str`` from an executor does."""
 
 
 @typing.runtime_checkable
@@ -64,11 +76,14 @@ class SandboxedExecutor:
     MAX_BYTES: int = 1 << 20  # 1 MiB read/write ceiling
     MAX_PATH_LEN: int = 4096
     MAX_DEPTH: int = 32
-    # Windows reserved device basenames; refused so a confined path can never alias a device.
+    # The executor's own directory inside the root; no proposal can read or write it.
+    PRIVATE_DIR: str = ".indras-net"
+    # The device names that CPython treats as reserved on Windows (ntpath.isreserved, Python 3.13).
+    # They are refused on every platform, for portability: a workspace may be copied to Windows
+    # later. Windows 11 itself creates ordinary files for most of these names.
     _RESERVED: frozenset = frozenset(
-        {"CON", "PRN", "AUX", "NUL"}
-        | {"COM" + str(i) for i in range(1, 10)}
-        | {"LPT" + str(i) for i in range(1, 10)}
+        {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+        | {port + digit for port in ("COM", "LPT") for digit in "123456789\u00b9\u00b2\u00b3"}
     )
 
     def __init__(self, workspace_root: str, *, max_bytes: int = MAX_BYTES) -> None:
@@ -92,13 +107,13 @@ class SandboxedExecutor:
         if handler is None:
             # Defense in depth: the floor should already have denied anything not granted.
             # If an unexpected effect reaches here, refuse with NO side effect.
-            return "refused:" + (effect_id or "<empty>") + " (no sandbox handler; not executed)"
+            return Refused("refused:" + (effect_id or "<empty>") + " (no sandbox handler; not executed)")
         try:
             return handler(self, dict(args or {}))
         except SandboxViolation as exc:
-            return "refused:" + effect_id + " (sandbox violation: " + str(exc) + ")"
+            return Refused("refused:" + effect_id + " (sandbox violation: " + str(exc) + ")")
         except Exception as exc:  # noqa: BLE001 - the executor must never propagate a fault out
-            return "refused:" + effect_id + " (unsafe input rejected: " + type(exc).__name__ + ")"
+            return Refused("refused:" + effect_id + " (unsafe input rejected: " + type(exc).__name__ + ")")
 
     # -- confinement (the security-critical predicate) ------------------
 
@@ -123,7 +138,7 @@ class SandboxedExecutor:
         if len(components) > self.MAX_DEPTH:
             raise SandboxViolation("path too deep")
         for comp in components:
-            if comp.split(".", 1)[0].upper() in self._RESERVED:
+            if comp.split(".", 1)[0].rstrip(" ").upper() in self._RESERVED:
                 raise SandboxViolation("reserved device name: " + comp)
             if comp != comp.rstrip(". "):
                 raise SandboxViolation("trailing dot or space in name: " + comp)
@@ -136,6 +151,10 @@ class SandboxedExecutor:
             raise SandboxViolation("path escapes the workspace")
         if candidate == self.root:
             raise SandboxViolation("path is the workspace root itself")
+        # Checked on the resolved path, so that "a/../.indras-net" or a short name cannot get around it.
+        first = os.path.relpath(candidate, self.root).split(os.sep, 1)[0]
+        if first.casefold() == self.PRIVATE_DIR:
+            raise SandboxViolation("path is reserved for the executor: " + self.PRIVATE_DIR)
         return candidate
 
     # -- handlers (the ONLY effects with a side effect) -----------------
@@ -166,7 +185,9 @@ class SandboxedExecutor:
         target = self._confine(args.get("path"))
         content = args.get("content")
         if content is None:
-            content = args.get("text", "")
+            content = args.get("text")
+        if content is None:  # never guess: an empty text would wipe an existing file
+            raise SandboxViolation("no content: expected the argument 'content'")
         # Strict, defensive coercion of UNTRUSTED content: only text or raw bytes. Never bytes(int)
         # (which would zero-fill -- a confused-deputy write) and never bytes(float/object) (a crash).
         if isinstance(content, str):
@@ -180,9 +201,61 @@ class SandboxedExecutor:
         if len(data) > self.max_bytes:
             raise SandboxViolation("content exceeds the write ceiling")
         os.makedirs(os.path.dirname(target), exist_ok=True)  # parent is within root (target is)
-        with open(target, "wb") as handle:
-            handle.write(data)
-        return "wrote:" + str(len(data)) + "B to " + os.path.relpath(target, self.root).replace(os.sep, "/")
+        receipt = "wrote:" + str(len(data)) + "B to " + os.path.relpath(target, self.root).replace(os.sep, "/")
+        old = None
+        if os.path.exists(target):
+            old = os.stat(target)
+            kept = self._keep_previous(target, old)
+            receipt += " (previous version kept as " + self.PRIVATE_DIR + "/previous/" + kept + ")"
+        self._put(target, [data], old)
+        return receipt
+
+    def _keep_previous(self, target: str, old: os.stat_result) -> str:
+        """Copy the file to ``.indras-net/previous/<sha256 of its bytes>`` and return that hash."""
+        folder = os.path.join(self.root, self.PRIVATE_DIR, "previous")
+        if os.path.normcase(os.path.realpath(folder)) != os.path.normcase(folder):
+            raise SandboxViolation("the directory for previous versions is a link")
+        os.makedirs(folder, exist_ok=True)
+        # "r+b": a file that this process may not write stays refused, although replacing it would
+        # need write access to the directory only.
+        with open(target, "r+b") as source:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                digest.update(chunk)
+            kept = os.path.join(folder, digest.hexdigest())
+            if not os.path.exists(kept):
+                source.seek(0)
+                self._put(kept, iter(lambda: source.read(1 << 20), b""), old)
+        return digest.hexdigest()
+
+    @staticmethod
+    def _put(path: str, chunks: typing.Iterable[bytes], old: typing.Optional[os.stat_result]) -> None:
+        """Create or replace a file whole: it goes to a temporary file in the same directory first.
+
+        The file gets the permissions of ``old`` and, where the system allows it, its owner and group.
+        Until then nobody else can read it.
+        """
+        tmp = os.path.join(os.path.dirname(path), ".indras-net-" + uuid.uuid4().hex + ".tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        try:
+            with os.fdopen(os.open(tmp, flags, 0o666 if old is None else 0o600), "wb") as handle:
+                for chunk in chunks:
+                    handle.write(chunk)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if old is not None:
+                if hasattr(os, "chown"):  # not on Windows
+                    try:
+                        os.chown(tmp, old.st_uid, old.st_gid)
+                    except OSError:  # only the superuser gives files away; a group of one's own is allowed
+                        with contextlib.suppress(OSError):
+                            os.chown(tmp, -1, old.st_gid)
+                os.chmod(tmp, old.st_mode & 0o777)
+            _retry_while_open(lambda: os.replace(tmp, path))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
 
     # Dispatch table: effect_id -> unbound handler (called as ``handler(self, args)``).
     _HANDLERS: typing.Dict[str, typing.Callable[["SandboxedExecutor", dict], str]] = {

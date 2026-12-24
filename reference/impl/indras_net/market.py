@@ -26,7 +26,7 @@ import dataclasses
 import typing
 
 from . import canon
-from .agents import Agent, Chitragupta
+from .agents import Agent, AgentError, Chitragupta
 from .audit import AkashaSutra, ActionClassLedger
 from .cooperation import (
     AntiCollusionDetector,
@@ -139,13 +139,19 @@ class CooperationRound:
         self.monitor_did = monitor_did
 
     def run(self, task: str, context: dict, *, welfare: WelfareMetric) -> RoundResult:
-        """Each participant proposes; the joint act is welfare-conditioned and scanned for collusion."""
+        """Each participant proposes; the joint act is welfare-conditioned and scanned for collusion.
+
+        Raises ``AgentError`` if the model of a participant gives no answer. Silence is no proposal:
+        counted as one, it would look like agreement, and the round would be paid or called collusion.
+        """
         ctx = dict(context or {})
         scope = Scope(task_id=task or "round", blast_radius="SWARM", reversibility="REVERSIBLE", domain="cooperation")
 
         contributions: typing.List[Contribution] = []
         for agent in self.participants:
             env = agent.act(task, ctx, scope=scope)
+            if env.action is None and env.status is Status.FAIL:
+                raise AgentError("no cooperation round: " + agent.identity.did + ": " + env.summary)
             cap = env.action.capability if env.action else ""
             args = dict(env.action.args) if env.action else {}
             proposal_cid = canon.cid({"capability": cap, "args": args})

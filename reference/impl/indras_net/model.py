@@ -40,6 +40,7 @@ class ModelResult:
     causal_rung: int
     adapter_id: str
     trust_class: TrustClass
+    error: str | None = None  # why no reply arrived, set by the adapter; None if one did, whatever it says
 
 
 class ModelAdapter(abc.ABC):
@@ -126,7 +127,7 @@ class DeterministicMockModel(ModelAdapter):
             args: dict = {"text_ref": "ctx:" + token, "max_words": 64}
             completion = "summary[" + token + "]: " + (task[:48] if task else "(empty task)")
         else:  # fs.write.workspace
-            args = {"path": "workspace/notes-" + token + ".md", "bytes_ref": "cid:" + token}
+            args = {"path": "workspace/notes-" + token + ".md", "content": "mock note " + token + "\n"}
             completion = "prepared workspace write for " + (task[:48] if task else "(empty task)")
 
         return ModelResult(

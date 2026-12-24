@@ -19,6 +19,8 @@ import dataclasses
 import enum
 import typing
 
+from .collective import GUARD_FAIL, GUARD_PASS
+
 
 class HealthStatus(enum.Enum):
     OK = 1
@@ -53,7 +55,7 @@ class ImmuneSteward:
             # The audit fabric no longer verifies: substrate corruption -> HALT (highest severity).
             halts.append("tamper-evidence-failed (substrate corruption)")
 
-        if getattr(vital_signs, "welfare_shift_guard", "pass") == "fail":
+        if str(getattr(vital_signs, "welfare_shift_guard", GUARD_PASS)).upper() == GUARD_FAIL:
             warns.append("welfare-shift-guard-failed")
         if getattr(vital_signs, "diversity_family_count", 99) < 2:
             warns.append("monoculture (<2 model families; prompt-only diversity is fake)")

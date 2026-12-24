@@ -13,7 +13,7 @@ import warnings
 from unittest import mock
 
 import indras_net
-from indras_net import centres as C
+from indras_net import centres as C, demo
 from indras_net.cli import main
 
 from . import _centre_logs as L
@@ -193,6 +193,10 @@ class TestRepository(unittest.TestCase):
             self.assertIn(name, readme)
         self.assertIn("(reference/impl/CENTRES.md)", read("README.md", root=ROOT))
         self.assertIn("centres", read("README.ai.md", root=ROOT))
+        count = len(demo.SCENARIOS)
+        self.assertIn("demo_scenarios: %d," % count, read("README.ai.md", root=ROOT))
+        for name in ("README.md", "OPERATOR.md"):
+            self.assertEqual(re.findall(r"\b(\d+)-scenario demo", read(name, root=ROOT)), [str(count)], name)
         self.assertRegex(read("CHANGELOG.md", root=ROOT), r"(?m)^## \[0\.21\.0\] \u2014 2026-12-24 ")
 
     def test_new_files_are_plain_ascii_with_unix_line_ends(self):

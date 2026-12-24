@@ -15,6 +15,7 @@ from indras_net import (
     AntiCollusionDetector,
     CollusionVerdict,
     DeterministicMockModel,
+    HttpChatModel,
     Identity,
     RewardGate,
     RiskClass,
@@ -22,6 +23,7 @@ from indras_net import (
     WelfareConditioner,
     WelfareMetric,
 )
+from indras_net.agents import AgentError
 from indras_net.market import CooperationRound
 
 from . import _helpers as H
@@ -102,6 +104,27 @@ class TestCooperationEqualsCollusion(unittest.TestCase):
         # The monitor authored the evidence (it files; it does not act).
         self.assertTrue(all(lf.signer_role == "monitor" for lf in rounds))
         self.assertTrue(self.ledger.verify())
+
+    def test_silence_is_no_agreement(self):
+        def down(payload):
+            raise OSError("no route")
+
+        class Raises(DeterministicMockModel):
+            def complete(self, task, context):
+                raise TimeoutError("x")
+
+        for silent in (
+            HttpChatModel(base_url="http://127.0.0.1:9/v1", model="m", transport=down),
+            Raises(adapter_id="adapter:down", model_family="family-A", scripted={}),
+        ):
+            for count in (1, 3):
+                for participant in self.participants[:count]:
+                    participant.model = silent
+                for current in (0.7, 0.4, 0.1):  # 0.4 is the baseline
+                    with self.subTest(silent=type(silent).__name__, count=count, current=current):
+                        with self.assertRaisesRegex(AgentError, "agents:a: no answer from the model: "):
+                            self.round.run("task", {}, welfare=WelfareMetric("m", baseline=0.4, current=current))
+        self.assertEqual([leaf for leaf in self.ledger.leaves() if leaf.event_type.startswith("cooperation-round:")], [])
 
     def test_multiplicity_is_required(self):
         with self.assertRaises(ValueError):

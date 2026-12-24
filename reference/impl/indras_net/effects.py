@@ -8,6 +8,8 @@ import enum
 import re
 import typing
 
+from . import canon
+
 # Effect-id grammar (matches the policy-decision schema EffectId pattern):
 # a reverse-DNS-style typed id, e.g. "fs.write.workspace". NOT a tool name, NOT a secret.
 _EFFECT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
@@ -61,11 +63,14 @@ class EffectRegistry:
         for effect in effects:
             self.register(effect)
 
-    def register(self, effect: Effect) -> None:
+    def register(self, effect: Effect, *, replace: bool = False) -> None:
+        """Add an effect. An id that is already registered is a ValueError, unless ``replace`` is set."""
         if not isinstance(effect, Effect):
             raise ValueError("register expects an Effect instance")
         if not _EFFECT_ID_RE.match(effect.effect_id):
             raise ValueError(f"malformed effect_id: {effect.effect_id!r}")
+        if effect.effect_id in self._effects and not replace:
+            raise ValueError(f"effect {effect.effect_id!r} is already registered; pass replace=True to replace it")
         self._effects[effect.effect_id] = effect
 
     def get(self, effect_id: str) -> typing.Optional[Effect]:
@@ -87,6 +92,15 @@ class EffectRegistry:
             state_change=True,
             reversible=False,
             gloss="unknown-capability:fail-up",
+        )
+
+    def digest(self) -> str:
+        """Content address of everything in the table that the floor decides by (all but ``gloss``)."""
+        return canon.cid(
+            sorted(
+                [e.effect_id, e.criticality.name, e.sensitive_capability, e.state_change, e.reversible]
+                for e in self._effects.values()
+            )
         )
 
 

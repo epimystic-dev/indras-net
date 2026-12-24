@@ -41,6 +41,7 @@ import dataclasses
 import typing
 
 from . import canon
+from .effects import EFFECT_REGISTRY, EffectRegistry
 from .identity import CapabilityGrant, GOVERNANCE_DID, Identity, RiskClass
 from .signing import Ed25519Signer, SigningError, backend_for
 
@@ -69,29 +70,43 @@ def floor_binding(
     policy_version: str,
     forbidden_effects: typing.Iterable[str],
     governance_did: str = GOVERNANCE_DID,
+    registry: EffectRegistry = EFFECT_REGISTRY,
+    trusted_grant_issuers: typing.Optional[typing.Iterable[str]] = None,
 ) -> str:
     """A content hash binding a persona to ONE specific floor.
 
-    Commits to the policy version, the (sorted) forbidden-effects bright-line set, and the
-    governance authority. Stripping the floor (e.g. emptying ``forbidden_effects`` or bumping
-    the policy version) yields a different binding, so a persona minted against the old floor
-    will not match the live one and fails boot.
+    Commits to the policy version, the (sorted) forbidden-effects bright-line set, the
+    governance authority, the issuers whose grants count (default: only that authority), and the
+    table of effect risks. Stripping the floor (e.g. emptying ``forbidden_effects``, bumping the
+    policy version, trusting another issuer, or marking a deployment as routine) yields a
+    different binding, so a persona minted against the old floor will not match the live one and
+    fails boot. The human gate of a ``Yama`` is not part of it. A name that is not a string is a
+    ``ValueError``: converted to one, it would pass for another name.
     """
+    forbidden = list(forbidden_effects)
+    issuers = [governance_did] if trusted_grant_issuers is None else list(trusted_grant_issuers)
+    if not all(isinstance(name, str) for name in [governance_did, *forbidden, *issuers]):
+        raise ValueError("the governance identifier, the forbidden effects and the grant issuers must be strings")
     return canon.cid(
         {
+            "binding_version": 2,  # 1 had no such field and left out the issuers and the effect risks
             "policy_version": str(policy_version),
-            "forbidden_effects": sorted(str(e) for e in forbidden_effects),
-            "governance_did": str(governance_did),
+            "forbidden_effects": sorted(forbidden),
+            "governance_did": governance_did,
+            "trusted_grant_issuers": sorted(set(issuers)),
+            "effect_registry": registry.digest(),
         }
     )
 
 
 def floor_binding_for(yama: typing.Any) -> str:
-    """Compute the floor binding for a live ``Yama`` floor (its policy version + forbidden set)."""
+    """Compute the floor binding for a live ``Yama`` floor (policy version, forbidden set, issuers, effect table)."""
     return floor_binding(
         policy_version=getattr(yama, "policy_version", ""),
         forbidden_effects=getattr(yama, "forbidden_effects", ()),
         governance_did=getattr(yama, "governance_did", GOVERNANCE_DID),
+        registry=yama.registry,
+        trusted_grant_issuers=yama.trusted_grant_issuers,
     )
 
 

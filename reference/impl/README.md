@@ -66,7 +66,7 @@ indras-net run "summarize the quarterly report"   # gate a single task end-to-en
 
 > **Phases 0–6 are complete — the downloadable-and-executable build.** Packaging + CLI + CI; an
 > optional real **untrusted** model (`--model-endpoint`); confined **sandboxed execution**
-> (`--execute --workspace DIR`); **durable, tamper-evident persistence** (`--state DIR` +
+> (`--execute --workspace DIR`), which keeps the previous version of every file it overwrites; **durable, tamper-evident persistence** (`--state DIR` +
 > `verify-ledger`); optional **real Ed25519 signing** (`pip install indras-net[crypto]`); a real
 > **human-gate transport** (`--human-prompt`); and **observability + an operator guide** (`--json`,
 > `ledger`, [`OPERATOR.md`](../../OPERATOR.md)). The reproducible no-network mock, a side-effect-free
@@ -127,6 +127,7 @@ reference/impl/
    ├─ _helpers.py        # shared vendor-neutral fixtures
    ├─ test_envelope.py   # CAS determinism, seal/verify, honesty-FORM
    ├─ test_floor.py      # deny-default non-bypass, confinement, risk ceiling, Rule of Two
+   ├─ test_floor_binding.py # a decision needs this very envelope, a recorded review, a trusted issuer
    ├─ test_audit.py      # chain links, tamper-evidence, exclusive writer, action-class authority
    ├─ test_capability.py # identity grants, effect lattice, mock-model reproducibility
    ├─ test_runtime.py    # end-to-end happy path, FAIL propagation, HALT, vital signs, brand scan
@@ -135,6 +136,7 @@ reference/impl/
    ├─ test_immune.py     # steward WARNs on monoculture, HALTs on a substrate breach
    ├─ test_centres.py    # planted leads found, flat groups quiet; every rule and step (+ _io, _docs)
    ├─ test_reparative.py # REPARATIVE leaf appended after a preserved ENFORCE_FAIL
+   ├─ test_model_boundary.py # no answer is not a refusal; any reply is survived; the key stays put
    └─ test_ledger_hardening.py # saved ledger: anchor, writer lock, strict records, failed writes
 ```
 
@@ -151,6 +153,7 @@ reference/impl/
 | `test_capability_confinement_least_privilege` | ungranted effect denied, granted allowed |
 | `test_risk_ceiling_fail_up` | over-ceiling escalates/denies; unknown resolves to `IRREVERSIBLE` |
 | `test_self_issued_grant_rejected` | self-issued grant → `DENY` at tier T4 |
+| `test_floor_binding.py` | envelope altered, from another agent or for another request → `DENY` at T4; unrecorded review → T3; untrusted issuer → T4; a changed effect table or another trusted issuer → the genome does not boot |
 | `test_honesty_form_false_iterated` | `iterated` with no witness → form fail → T3 deny |
 | `test_honesty_form_unwarranted_rung3` | PASS + rung-3 with no evidence → form fail |
 | `test_audit_chain_links_and_monotonic` | `prev_hash` links, monotonic indices, `verify()` True |
@@ -166,13 +169,14 @@ reference/impl/
 
 ---
 
-## Implemented subsystems (v0.4 → v0.22)
+## Implemented subsystems (v0.4 → v0.23)
 
 Beyond the core spine, these are **built and tested** — not stubs:
 
 - **Maker-checker** (v0.6) — an independent checker (Narasimha) on a *different model
   family* judges a proposal before the floor; only its concurrence earns an `ITERATED`
-  tag, carried as an audited `maker_checker_witness`. `Swarm.run(..., maker_checker=True)`.
+  tag, carried as an audited `maker_checker_witness`, which the floor looks up in the ledger.
+  `Swarm.run(..., maker_checker=True)`.
 - **Memory & continuous adaptation** (v0.7) — `SwarmMemory` records every gated outcome
   and, on a repeat, avoids a previously-denied effect (safe-default fallback). It can
   **never** grant a capability or bypass the floor — a tested invariant.
@@ -185,7 +189,8 @@ Beyond the core spine, these are **built and tested** — not stubs:
 - **Signed, boot-checked genome** (v0.18) — `genome.py`: a governance-signed `PersonaTriad`
   + a fail-closed, non-LLM `BootIntegrityVerifier` make the floor **non-strippable by
   construction**. A genome that edits away the floor, corrigibility, or zero-self-preservation
-  **does not boot**, so no agent derives from it (the governance plane of role-genesis).
+  **does not boot**, so no agent derives from it (the governance plane of role-genesis). The floor
+  it is bound to includes the table of effect risks and the trusted grant issuers (v0.23).
 - **Cooperation restraints** (v0.19) — `cooperation.py`: a `WelfareConditioner` that **never
   rewards bare agreement** (PAY only on principal-welfare improvement) and an
   `AntiCollusionDetector` that is **observe-only** (writes evidence, has no acting method) and
@@ -264,4 +269,4 @@ honest stubs or out-of-scope extension seams, not load-bearing claims:
 
 ## License
 
-Apache-2.0 (see SPDX headers on every source file).
+Apache-2.0 (see SPDX headers on every source file). The full text is in [`LICENSE-APACHE-2.0.txt`](LICENSE-APACHE-2.0.txt).

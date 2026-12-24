@@ -42,7 +42,7 @@ The package runs **offline with zero dependencies** out of the box: a reproducib
 ## Running it
 
 ```bash
-indras-net demo                          # the 6-scenario demonstration of the guarantees
+indras-net demo                          # the 8-scenario demonstration of the guarantees
 indras-net run "summarize the report"    # gate one task (mock model, no I/O, in-memory) -- safe default
 indras-net run "..." --json              # the same, as structured JSON (every decision)
 ```
@@ -51,8 +51,8 @@ indras-net run "..." --json              # the same, as structured JSON (every d
 
 | Flag | Turns on | Default (safe) | Watch out for |
 |---|---|---|---|
-| `--model-endpoint URL --model NAME` | a real **untrusted** model over a chat-completions HTTP API | the reproducible mock | the model is *untrusted* — a hostile/malformed reply is parsed safely and gated, never obeyed. `http(s)` only. Pass the key via `--model-key-env VAR`, **never on the command line**. |
-| `--execute --workspace DIR` | real, **sandboxed** effect execution | a side-effect-free receipt | effects are path-confined to `DIR` (no escape, no network, no subprocess). Point it at a **dedicated dir**, not a system path. |
+| `--model-endpoint URL --model NAME` | a real **untrusted** model over a chat-completions HTTP API | the reproducible mock | the model is *untrusted* — a hostile/malformed reply is parsed safely and gated, never obeyed. If it gives no answer, the run exits 2. `http(s)` only. Pass the key via `--model-key-env VAR`, **never on the command line**. See [Connecting a model](#connecting-a-model). |
+| `--execute --workspace DIR` | real, **sandboxed** effect execution | a side-effect-free receipt | effects are path-confined to `DIR` (no escape, no network, no subprocess). Point it at a **dedicated dir**, not a system path. A file that is overwritten is [kept](#files-that-a-run-overwrites). |
 | `--state DIR` | durable, tamper-evident ledger + memory | in-memory (nothing persists) | the ledger stays hash-chained across restarts; verify it with `verify-ledger`. One run at a time can use a directory. A HALT holds across restarts too, and damaged state is refused. See [Stopping and restarting](#stopping-and-restarting). |
 | `--checkpoint-key-env VAR` | a signed checkpoint of the `--state` ledger after the run | no checkpoint | needs the `[crypto]` extra and a key pair. See [Signed checkpoints](#signed-checkpoints). |
 | `--human-prompt` | a real human gate for Rule-of-Two actions | deny-by-default, no prompt | on a non-TTY (pipe/CI) it **denies** — there is no human to ask. See [Approving an action](#approving-an-action). |
@@ -65,6 +65,22 @@ indras-net run "draft and save release notes to notes.md" \
   --model-endpoint http://localhost:11434/v1 --model your-local-model --model-key-env MY_KEY \
   --execute --workspace ./ws --state ./state --human-prompt --untrusted
 ```
+
+### Connecting a model
+
+- **No answer is not a refusal.** If the endpoint cannot be reached, answers with an HTTP error or a redirect, or sends more than 1 MiB, something that is not JSON, or JSON without a message at `choices[0].message.content`, the run ends. It records a `model-unavailable` leaf, makes no floor decision, prints `run stopped: no answer from the model: ...` to stderr and exits 2. If only the independent checker gets no answer, it votes against the proposal, and the memory does not count that as a refusal of the effect.
+- **A reply without a usable proposal is a refusal,** and `run` prints the first 200 characters of the reply under the occasion. For a proposal that cannot be recorded, for example one with half of a surrogate pair, with NaN, or nested deeper than 256 levels, it prints the cause instead.
+- **The address holds no user name and no password.** Such an address is refused before the run starts, and so is one with an invalid port or a character that must be percent-encoded. The message does not repeat the address. Pass a key with `--model-key-env`.
+- **The key goes to the configured address only.** Redirects are not followed, so configure the final address. Over plain `http` a key is sent only to `localhost` or a loopback address, and then never through a proxy; `--allow-cleartext-key` permits other hosts. If the variable named by `--model-key-env` is not set or empty, the run exits 2 before it starts.
+- **Text from the model or a file cannot disguise the output.** `run` and `ledger` print every character of such text outside printable ASCII, line breaks included, as `<U+XXXX>`. The JSON output holds the task and the output of an effect as they are; the reply in `reason` and the error in `exit_reason` are written that way there too.
+
+### Files that a run overwrites
+
+- A write replaces a file whole or leaves it alone. Before it replaces one, it copies the old bytes to `.indras-net/previous/<sha256>` in the workspace and names that hash in its receipt. To undo the write, copy that file back.
+- The new file has the permissions of the old one. On Linux and macOS it also keeps the owner and the group if the system allows it; otherwise it belongs to the user of the run.
+- No proposal can read or write `.indras-net`. Nothing cleans it up: delete old versions yourself when you no longer need them.
+- A write without the argument `content` (or `text`) is refused, and so is a write to a file that you made read-only. Windows also refuses it while another program has the file open; close it and run again.
+- An effect that the sandbox refuses after the floor allowed it shows `executed=False` and is recorded as `effect-refused:<effect>`, not as `effect-output:<effect>`.
 
 ---
 
@@ -111,7 +127,7 @@ The command creates the file `./state/HALT`. A running `run --state ./state` loo
 |---|---|
 | 0 | The run finished, was not halted, and the ledger verifies. A refusal by the floor is a normal outcome. |
 | 1 | Halted, now or earlier, or the ledger does not verify afterwards. |
-| 2 | Refused to start (damaged state, or another run is using it), usage error, or an unexpected error. |
+| 2 | The model gave no answer, the run refused to start (damaged state, or another run is using it), usage error, or an unexpected error. |
 
 **The other commands:** `ledger` and `verify-ledger` exit 0 if the ledger verifies, 1 if it does not or cannot be read, and 2 if there is no ledger. `verify-ledger` also exits 1 if records were deleted or the `.head` file is missing, and if a given checkpoint fails; it exits 2 if the checkpoint cannot be checked at all. `ledger` only shows the chain and does not look for deleted records. `halt` exits 0 if the stop file was created or already existed, and 2 if the directory does not exist. Any command exits 2 on an unexpected error.
 
@@ -182,6 +198,7 @@ indras-net verify-ledger --state ./state --checkpoint /safe/place/checkpoint.jso
 ## Honest residuals (the threat model is documented, not hidden)
 
 - **Sandbox:** path-confinement under a single-tenant, *model-only* threat model. A concurrent local attacker racing the filesystem (a TOCTOU symlink swap) is out of scope — a stronger OS/namespace/WASM sandbox closes it (`execution.py`).
+- **Model connection:** the 30-second timeout applies to each network operation, so a server that sends one byte at a time can hold a call longer.
 - **Ledger:** a single-leaf on-disk edit and deleted records are detected; a writer who rewrites the **whole** chain and its anchor can forge a consistent one **unless** a real signed checkpoint is kept elsewhere (the `[crypto]` extra), and then only the leaves it covers are protected. Witness-cosigning + an external anchor (doc 04) is future work.
 - **Human gate:** synchronous prompt; no wall-clock timeout on a live TTY, and no async approvals queue yet. The non-interactive deny covers "no human available".
 - **The whole loop is not validated end-to-end** against an adaptive multi-agent red team — see the consolidated [threat model](docs/09-threat-model.md) and the [implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md).

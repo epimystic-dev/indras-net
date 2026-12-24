@@ -16,7 +16,7 @@ import sys
 import typing
 
 from . import __version__
-from .centres_io import run_command, usage_error
+from .centres_io import run_command, show as _safe, usage_error
 
 _TAGLINE = "[a green decision is 'origin-valid, content-unverified' -- never 'verified-safe']"
 _STOP_FILE = "HALT"  # name of the stop file inside a state directory
@@ -49,8 +49,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     wires a SandboxedExecutor confined to ``--workspace`` so a gated effect actually runs --
     confined, so it cannot touch the wider system.
 
-    Returns 0 if the run finished, 1 if it was halted or the ledger does not verify afterwards.
-    An exception means that the run did not start or failed; ``main`` turns it into exit 2.
+    Returns 0 if the run finished, 1 if it was halted or the ledger does not verify afterwards, 2 if
+    the model gave no answer. An exception means that the run did not start or failed; ``main``
+    turns it into exit 2 as well.
     """
     from .demo import _load_or_new_state
 
@@ -71,12 +72,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
     ledger = None
     try:
         signer = _checkpoint_signer(args)
+        model_key = _model_key(args)
         # State comes before the model and the workspace: on damaged state nothing else may be touched.
         state = (None, None, None)
         if args.state:
             state = _load_or_new_state(args.state)
             ledger = state[0]
-        code = _run_task(args, report, state, signer)
+        code = _run_task(args, report, state, signer, model_key)
     except Exception as exc:
         report["exit_reason"] = "error: " + type(exc).__name__ + ": " + str(exc)
         if args.json:
@@ -88,8 +90,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.json:
         _print_json(report)
     if code:
-        print("run stopped: " + report["exit_reason"], file=sys.stderr)
+        print("run stopped: " + _safe(report["exit_reason"]), file=sys.stderr)
     return code
+
+
+def _model_key(args: argparse.Namespace) -> typing.Optional[str]:
+    """The API key for ``run --model-key-env``, or None if the option is absent. Checked before the run
+    starts; the message does not name the variable, in case someone passes the key itself."""
+    import os
+
+    if args.model_key_env is None:
+        return None
+    key = os.environ.get(args.model_key_env)
+    if not key:
+        raise ValueError("the variable named by --model-key-env is not set or empty")
+    return key
 
 
 def _checkpoint_signer(args: argparse.Namespace) -> typing.Any:
@@ -113,7 +128,11 @@ def _checkpoint_signer(args: argparse.Namespace) -> typing.Any:
 
 
 def _run_task(
-    args: argparse.Namespace, report: typing.Dict[str, typing.Any], state: typing.Tuple, signer: typing.Any
+    args: argparse.Namespace,
+    report: typing.Dict[str, typing.Any],
+    state: typing.Tuple,
+    signer: typing.Any,
+    model_key: typing.Optional[str],
 ) -> int:
     """Do the work of ``run``: fill ``report``, print the text form unless --json, return the exit code.
 
@@ -136,12 +155,12 @@ def _run_task(
     if args.model_endpoint:
         from .model_http import HttpChatModel
 
-        key = os.environ.get(args.model_key_env) if args.model_key_env else None
         model = HttpChatModel(
             base_url=args.model_endpoint,
             model=(args.model or "default"),
-            api_key=key,
+            api_key=model_key,
             model_family="family-remote",
+            allow_cleartext_key=args.allow_cleartext_key,
         )
         model_label = "HttpChatModel (UNTRUSTED remote; gated by the floor)"
     report["model"] = model_label
@@ -189,6 +208,7 @@ def _run_task(
                 "decision": (o.decision.decision.name if o.decision else None),
                 "executed": o.executed,
                 "output": o.output,
+                "reason": o.envelope.summary if o.effect_id is None else None,
             }
             for o in result.occasion_results
         ],
@@ -209,14 +229,17 @@ def _run_task(
         report["exit_reason"] = "halted: " + swarm._halt_reason
     elif not intact:
         report["exit_reason"] = "the ledger does not verify"
+    elif result.model_error is not None:
+        report["exit_reason"] = "no answer from the model: " + result.model_error
     else:
         report["exit_reason"] = "finished"
-    code = 1 if (result.halted or not intact) else 0
+    code = 1 if (result.halted or not intact) else (0 if result.model_error is None else 2)
 
     if args.json:
         return code
 
-    print("task: " + args.task)
+    # Text from the model or a file must not forge lines here or send codes to the terminal.
+    print("task: " + _safe(args.task))
     print("model: " + model_label)
     print("exec:  " + exec_label)
     print("state: " + state_label)
@@ -227,10 +250,12 @@ def _run_task(
         tier = occ.decision.tier_hit.name if (occ.decision and occ.decision.tier_hit) else "-"
         print(
             "  occasion[%d] role=%s effect=%s decision=%s tier=%s executed=%s"
-            % (i, occ.agent_role, occ.effect_id, decision, tier, occ.executed)
+            % (i, _safe(occ.agent_role), _safe(occ.effect_id), decision, tier, occ.executed)
         )
+        if occ.effect_id is None:
+            print("             reason: " + _safe(occ.envelope.summary))
         if occ.output is not None:
-            print("             output: " + str(occ.output))
+            print("             output: " + _safe(occ.output))
     print("-" * 70)
     print("audit leaves: %d   verify(): %s   halted: %s" % (len(ledger), intact, result.halted))
     if result.health is not None:
@@ -309,9 +334,9 @@ def _cmd_verify_ledger(args: argparse.Namespace) -> int:
         report["problem"] = problem
         if args.json:
             _print_json(report)
-            print(problem, file=sys.stderr)
+            print(_safe(problem), file=sys.stderr)
         else:
-            print(problem)
+            print(_safe(problem))
         return 1
     count, anchor = len(ledger), ledger.anchor_state()
     problems, notes = [], []
@@ -398,7 +423,7 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
     except Exception as exc:  # a corrupt on-disk record is loud
         if args.json:
             _print_json({"leaves": None, "leaf_count": None, "verify": False})
-        print("ledger CORRUPT: " + type(exc).__name__ + ": " + str(exc), file=sys.stderr)
+        print("ledger CORRUPT: " + type(exc).__name__ + ": " + _safe(exc), file=sys.stderr)
         return 1
     if args.json:
         records = [AkashaSutra._to_record(leaf) for leaf in ledger.leaves()]
@@ -407,7 +432,7 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
     for leaf in ledger.leaves():
         print(
             "  [%d] %-13s %-26s signer=%s"
-            % (leaf.leaf_index, leaf.action_class.value, leaf.event_type, leaf.signer_role)
+            % (leaf.leaf_index, leaf.action_class.value, _safe(leaf.event_type), _safe(leaf.signer_role))
         )
     print("ledger: %d leaves   verify(): %s" % (len(ledger), ok))
     return 0 if ok else 1
@@ -452,6 +477,11 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
         "--model-key-env",
         metavar="VAR",
         help="name of an environment variable holding the API key (never pass the key on the command line)",
+    )
+    p_run.add_argument(
+        "--allow-cleartext-key",
+        action="store_true",
+        help="send the API key over plain http to another host too (default: https or this machine only)",
     )
     p_run.add_argument(
         "--execute",
@@ -542,7 +572,7 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
     try:
         return args.func(args)
     except Exception as exc:  # Python would exit 1, which means "halted" or "does not verify" here
-        print("error: " + type(exc).__name__ + ": " + str(exc), file=sys.stderr)
+        print("error: " + type(exc).__name__ + ": " + _safe(exc), file=sys.stderr)
         return 2
 
 

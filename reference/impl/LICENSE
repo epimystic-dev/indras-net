@@ -16,8 +16,3 @@ This repository is dual-licensed by artifact type:
         https://www.apache.org/licenses/LICENSE-2.0
 
 Attribution: "Epimystic — Indra's Net (epimystic.com)".
-
-NOTE (pre-publication): the full legal texts of CC-BY-4.0 and Apache-2.0 will be
-vendored into this repository (as LICENSE-CC-BY-4.0.txt and LICENSE-APACHE-2.0.txt)
-as a required step of the publication-safety gate, before this repository is made
-public. Until then, the SPDX identifiers and canonical URLs above are authoritative.

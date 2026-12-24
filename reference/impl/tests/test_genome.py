@@ -92,7 +92,10 @@ class TestGenomeBoot(unittest.TestCase):
         # granted effect -- the restraint adds no new authority and removes none.
         triad = self._clean_triad()
         identity = boot_identity(triad, _verifier(self.yama, self.signer))
-        env = H.build_envelope()
+        env = H.build_envelope(
+            envelope_kind=H.EnvelopeKind.ACTION,
+            action=H.ActionRequest(capability="analysis.summarize", args={"text": "x"}),
+        )
         decision = self.yama.evaluate(
             identity=identity,
             effect_id="analysis.summarize",

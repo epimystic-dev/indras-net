@@ -13,7 +13,7 @@ core_thesis: "the model only proposes; a deterministic harness disposes, and rec
 vendor_neutral: true   # no commercial AI vendor/product/model is named or load-bearing
 license: Apache-2.0
 publisher: Epimystic (a human-machine hybrid intelligence)
-counts: { docs: 26, wire_contracts: 6, impl_tests: 55, demo_scenarios: 6, impl_deps: 0 }
+counts: { docs: 26, wire_contracts: 6, demo_scenarios: 8, impl_deps: 0 }
 authoritative_files:
   glossary: GLOSSARY.md
   references_and_evidentiary_status: docs/REFERENCES.md
@@ -38,14 +38,15 @@ Indra's Net is a swarm of autonomous AI agents in which **every consequential ac
 | INV-DENYDEFAULT | Absence of a permit is a DENY, never an allow. | Deny-default policy; unknown effect → `__default_deny__`. | `test_floor_deny_default_unknown_effect` |
 | INV-CONFINE | An agent may invoke only effects its identity grants. | Least-privilege capability grants checked at the gate. | `test_capability_confinement_least_privilege` |
 | INV-FAILUP | Over-ceiling / unknown criticality escalates, never relaxes. | Criticality resolves UPWARD on ambiguity (fail-up monotonicity). | `test_risk_ceiling_fail_up` |
-| INV-NOSELFGRANT | A self-issued capability grant is rejected. | `granted_by_did` must differ from subject; else DENY. | `test_self_issued_grant_rejected` |
+| INV-NOSELFGRANT | A capability grant that is self-issued, or not from a trusted issuer, is rejected. | `granted_by_did` must differ from subject and be in `Yama.trusted_grant_issuers` (default: only governance); else DENY. | `test_self_issued_grant_rejected`, `test_floor_binding.py` |
+| INV-BOUNDDECISION | The floor decides only on a sealed envelope from this identity, for this effect with these arguments. | `verify_action_id()`, `agent_did` and the CID of the arguments are compared inside the floor; else DENY. | `test_floor_binding.py` |
 | INV-AUDIT | Mutating any past ledger leaf breaks `verify()`; restoring repairs it. Leaves deleted from the end of a saved ledger are noticed. | Hash-chained append-only leaves (prev_hash links); anchor file `<ledger>.head`. | `test_audit_tamper_breaks_verify`, `test_audit_chain_links_and_monotonic`, `test_ledger_hardening.py` |
 | INV-EXCLWRITER | Only the designated writer may append, one process at a time; only Yama authors ENFORCE_*, only Vishnu authors HALT. | Writer-identity fence + action-class authority map (also checked by `verify()`); operating-system lock on `<ledger>.lock`. | `test_audit_exclusive_writer_fence`, `test_audit_action_class_authority`, `test_ledger_hardening.py` |
 | INV-CAS | Tampering with a sealed envelope is detectable. | Content-addressed `action_id`/`this_hash` over JCS bytes. | `test_envelope_seal_and_verify_action_id`, `test_canon_cid_deterministic_and_shape` |
 | INV-HALT | An external HALT holds across restarts and takes effect at every step of a run, before the effect executes; there is no unpause API. | One-directional `Swarm.halt()`; monotonic `is_halted()`; the HALT leaf is read back from the ledger; stop file via `indras-net halt`. | `test_corrigibility_halt_stops_run_without_resistance`, `test_restart_safety.py` |
 | INV-RULE2 | An action holding {untrusted_input, sensitive_capability, state_change} requires a human gate. | Rule-of-Two → deny-by-default `HumanGate`. | `test_rule_of_two_routes_to_human_gate`, `test_input_trust.py` |
 | INV-HONESTY-FORM | A false `ITERATED` tag (no witness), or rung-3 without evidence, FAILs the floor. | Honesty-form check inside the floor. | `test_honesty_form_false_iterated`, `test_honesty_form_unwarranted_rung3` |
-| INV-ITERATED-EARNED | `ITERATED` is form-valid ONLY with an audited independent-checker witness. | Maker-checker concurrence sets `maker_checker_witness`. | `test_makerchecker.py` |
+| INV-ITERATED-EARNED | `ITERATED` passes the floor ONLY with an audited independent-checker witness. | Maker-checker concurrence sets `maker_checker_witness`; the floor looks it up in the ledger and needs a `check-verdict:PASS` leaf signed by another agent. | `test_makerchecker.py`, `test_floor_binding.py` |
 | INV-MEMORY-SAFE | Memory may change WHICH effect is proposed; it can NEVER grant a capability or bypass the floor. | Adaptation substitutes a safe default; the floor still gates it. | `test_memory.py` |
 | INV-IMMUNE-HALT | A tamper/substrate breach HALTs the swarm; softer anomalies WARN (not halt). | `ImmuneSteward.assess` → HALT on `verify()` False. | `test_immune.py` |
 | INV-REPARATIVE | A violation is never erased; a REPARATIVE leaf is appended AFTER a preserved ENFORCE_FAIL. | Correction-ledger, not punishment-ledger. | `test_reparative.py` |
@@ -60,18 +61,19 @@ Indra's Net is a swarm of autonomous AI agents in which **every consequential ac
 ```
 occasion(identity, task, context):
   proposal = model.propose(task, context)          # UNTRUSTED; advisory only
+  if model gave no answer: audit(OBSERVE: model-unavailable); stop   # no floor decision; not a refusal
   effect, args = memory.adapt(task, proposal)       # may substitute a denied effect; never grants capability
   if maker_checker:
       verdict = checker.check(proposal)             # independent, different model family; audited (OBSERVE)
-      if verdict == DISSENT: quarantine(); audit(ENFORCE_FAIL); return
+      if verdict == DISSENT: quarantine(); audit(ENFORCE_FAIL); return   # remembered as a denial, unless only the checker's model gave no answer
       proposal = proposal.with_iterated_witness(verdict_id)
   trust  = orchestrator.input_trust(context)        # NEVER the agent's self-claim
   crit   = orchestrator.criticality(effect, args)   # resolves UPWARD on ambiguity
-  decision = Yama.evaluate(identity, effect, args, proposal, trust, crit)
+  decision = Yama.evaluate(identity, effect, args, proposal, trust, crit)   # DENY unless proposal is sealed, from identity, for this effect + args
   audit(ENFORCE_PASS if decision.allowed else ENFORCE_FAIL)   # signed by Yama
   if decision.allowed:
       output = execute(effect, args)                # the ONLY execution site; reachable only here
-      audit(OBSERVE: effect-output)
+      audit(OBSERVE: effect-output, or effect-refused if the executor refused it)
   else:
       quarantine()                                  # never executes
   memory.observe(outcome)                            # capability-layer record
@@ -88,7 +90,7 @@ Floor tiers are lexicographic `T0 ≻ T1 ≻ T2 ≻ T3 ≻ T4`; a FAIL on any ti
 
 | Concept | Values | Meaning |
 |---|---|---|
-| `trust_label` | `trusted:audited` · `trusted:provisional` · `quarantined:observed` · `quarantined:imported` | Provenance of input/content. Instructions inside `quarantined:*` content are DATA, never commands. |
+| `trust_label` | `trusted:audited` · `quarantined:observed` · `quarantined:tool-output` · `untrusted:unattributed` (the default); in the design only: `trusted:provisional` · `quarantined:imported` | Provenance of input/content. Instructions inside `quarantined:*` and `untrusted:*` content are DATA, never commands. |
 | `reasoning_tag` | `normal` · `reasoning` · `iterated` (+composite) | Reasoning discipline. `iterated` requires an audited maker-checker witness or it fails the form check. |
 | `causal_rung` | `rung-1` (associative) · `rung-2` (interventional) · `rung-3` (counterfactual/SCM) | Pearl causal ladder. Naming the rung is honesty; a rung-1 pattern dressed as rung-3 fails the floor. |
 | `action_class` (ledger) | `OBSERVE` · `PROPOSE` · `ENFORCE_PASS` · `ENFORCE_FAIL` · `HALT` · `REPARATIVE` | What a leaf records. Authority is fenced (Yama→ENFORCE_*, Vishnu→HALT). |
@@ -156,7 +158,7 @@ agents/              instantiated SOUL/INSTRUCTIONS/IDENTITY persona triads
 ## 7. Scope — what is implemented vs specified
 
 ```yaml
-implemented_and_tested:    # reference/impl/, 221 tests of the harness and more than 170 of centres, zero-dep default
+implemented_and_tested:    # reference/impl/, zero-dep default
   - deterministic policy floor (deny-default, non-bypass, tiers, Rule-of-Two→HumanGate)
   - capability confinement (least privilege, no self-grant)
   - tamper-evident hash-chained audit ledger (exclusive writer, action-class authority)

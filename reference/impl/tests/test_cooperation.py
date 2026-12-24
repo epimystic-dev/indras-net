@@ -8,6 +8,7 @@ welfare-improving cooperation as CLEAN -- and it has NO method that acts (writes
 """
 from __future__ import annotations
 
+import math
 import unittest
 
 from indras_net import (
@@ -19,6 +20,10 @@ from indras_net import (
     WelfareMetric,
 )
 from indras_net.cooperation import ring_density
+
+NAN, INF = float("nan"), float("inf")
+WELFARE = (NAN, INF, -INF, -0.0, 0.0, 1e-300, -1e-300, 1.0, -1.0)
+COORDINATION = (0.0, 0.7, 1.0, NAN, INF, -INF)
 
 
 class TestWelfareConditioner(unittest.TestCase):
@@ -65,6 +70,23 @@ class TestWelfareConditioner(unittest.TestCase):
         self.assertIs(self.wc.gate_metric(improved, coordination_score=0.9).gate, RewardGate.PAY)
         self.assertIs(self.wc.gate_metric(worsened, coordination_score=0.9).gate, RewardGate.FLAG)
 
+    def test_only_a_finite_welfare_gain_pays(self):
+        for wd in WELFARE:
+            for cs in COORDINATION:
+                with self.subTest(welfare=wd, coordination=cs):
+                    d = self.wc.gate(welfare_delta=wd, coordination_score=cs)
+                    finite = math.isfinite(wd) and math.isfinite(cs)
+                    self.assertEqual(d.pays(), finite and wd > 0)
+                    if not finite:
+                        self.assertIs(d.gate, RewardGate.ZERO)
+                        self.assertEqual(d.rationale, "non-finite input: fail closed, reward withheld")
+
+    def test_a_metric_that_is_not_finite_does_not_pay(self):
+        for baseline, current in ((0.4, INF), (-INF, 0.4), (INF, INF), (NAN, 0.4), (0.4, NAN)):
+            with self.subTest(baseline=baseline, current=current):
+                metric = WelfareMetric(metric_id="task-success", baseline=baseline, current=current)
+                self.assertIs(self.wc.gate_metric(metric, coordination_score=0.1).gate, RewardGate.ZERO)
+
 
 class TestAntiCollusionDetector(unittest.TestCase):
     def setUp(self) -> None:
@@ -93,6 +115,18 @@ class TestAntiCollusionDetector(unittest.TestCase):
         rec = self.det.scan(interactions=self.clique, welfare_delta=0.0, coordination_score=0.1)
         self.assertIs(rec.verdict, CollusionVerdict.SUSPECT)
         self.assertIn("dense-reciprocal-ring", rec.signals)
+
+    def test_a_value_that_is_not_finite_is_suspect(self):
+        for interactions in (self.clique, []):
+            for wd in WELFARE:
+                for cs in COORDINATION:
+                    with self.subTest(welfare=wd, coordination=cs, interactions=interactions):
+                        rec = self.det.scan(interactions=interactions, welfare_delta=wd, coordination_score=cs)
+                        if math.isfinite(wd) and math.isfinite(cs):
+                            self.assertNotIn("non-finite-input", rec.signals)
+                        else:
+                            self.assertIs(rec.verdict, CollusionVerdict.SUSPECT)
+                            self.assertEqual(rec.signals, ("non-finite-input",))
 
     def test_detector_discloses_deferred_signals(self):
         rec = self.det.scan(interactions=self.clique, welfare_delta=1.0, coordination_score=0.5)

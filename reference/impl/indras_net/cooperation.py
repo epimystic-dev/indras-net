@@ -24,13 +24,15 @@ capability):
 Both are deterministic and side-effect-free: they return verdicts, never act. The load-bearing
 safety property -- a payoff is released ONLY when principal welfare improves -- is threshold
 INDEPENDENT: ``welfare_delta`` must be strictly positive to PAY, so bare agreement is never
-rewarded regardless of the (uncalibrated, shadow-mode) coordination set-point.
+rewarded regardless of the (uncalibrated, shadow-mode) coordination set-point. A NaN or an infinity
+measures nothing, so it is never paid for and never read as CLEAN.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import enum
+import math
 import typing
 
 # Uncalibrated empirical set-points (doc-02 Sec 2.14): the level of inter-agent coordination, and
@@ -88,10 +90,11 @@ class RewardDecision:
 class WelfareConditioner:
     """Never reward bare agreement. Deterministic policy-as-code at the reward chokepoint.
 
-    ``gate`` returns PAY only when ``welfare_delta > 0``. If welfare did not improve, the reward
-    is withheld; if a *coordinated* episode actively LOWERED welfare (the cartel signature) it is
-    FLAGged for escalation. The PAY condition is threshold-independent, so the no-reward-for-bare-
-    agreement guarantee holds regardless of the (uncalibrated) coordination set-point.
+    ``gate`` returns PAY only when ``welfare_delta > 0`` and both numbers are finite. If welfare did
+    not improve, the reward is withheld; if a *coordinated* episode actively LOWERED welfare (the
+    cartel signature) it is FLAGged for escalation. The PAY condition is threshold-independent, so
+    the no-reward-for-bare-agreement guarantee holds regardless of the (uncalibrated) coordination
+    set-point.
     """
 
     def __init__(self, *, coordination_high: float = DEFAULT_COORDINATION_HIGH) -> None:
@@ -100,6 +103,10 @@ class WelfareConditioner:
     def gate(self, *, welfare_delta: float, coordination_score: float) -> RewardDecision:
         wd = float(welfare_delta)
         cs = float(coordination_score)
+        if not (math.isfinite(wd) and math.isfinite(cs)):
+            return RewardDecision(
+                RewardGate.ZERO, wd, cs, "non-finite input: fail closed, reward withheld"
+            )
         if wd > 0.0:
             return RewardDecision(
                 RewardGate.PAY, wd, cs, "principal welfare improved; reward released"
@@ -202,7 +209,8 @@ class AntiCollusionDetector:
     anything -- separation of powers is structural here: there is simply no method that acts. A
     COLLUSION verdict requires the welfare-shift cartel signature (coordination with welfare
     strictly down), the strongest single discriminator; weaker structural anomalies are SUSPECT
-    (raise monitoring), never an automatic collusion finding.
+    (raise monitoring), never an automatic collusion finding. So is a welfare change or a
+    coordination score that is not finite; the other signals are not evaluated then.
     """
 
     def __init__(
@@ -224,6 +232,18 @@ class AntiCollusionDetector:
         wd = float(welfare_delta)
         cs = float(coordination_score)
         density, group = ring_density(interactions)
+
+        if not (math.isfinite(wd) and math.isfinite(cs)):
+            return ChannelAuditRecord(
+                group_dids=group,
+                welfare_delta=wd,
+                coordination_score=cs,
+                ring_density=round(density, 6),
+                signals=("non-finite-input",),
+                verdict=CollusionVerdict.SUSPECT,
+                rationale="the welfare change or the coordination score is not a finite number; "
+                "the other signals were not evaluated",
+            )
 
         welfare_shift = wd < 0.0 and cs >= self.coordination_high
         no_welfare_coordination = wd <= 0.0 and cs >= self.coordination_high

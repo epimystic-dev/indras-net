@@ -507,6 +507,13 @@ class AkashaSutra:
     def get(self, leaf_index: int) -> AuditLeaf:
         return self._leaves[leaf_index]
 
+    def find(self, record_id: str) -> typing.Optional[AuditLeaf]:
+        """The leaf with this ``record_id``, or None."""
+        for leaf in self.leaves():
+            if leaf.record_id == record_id:
+                return leaf
+        return None
+
     # -- durable persistence (Phase 3) -----------------------------------
 
     @staticmethod

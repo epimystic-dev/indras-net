@@ -21,6 +21,51 @@ Nothing yet. Forthcoming work is tracked as **open problems** inside the relevan
 
 ---
 
+## [0.23.0] — 2026-12-24 — *Repairs: a model that gives no answer is reported as such; any reply is survived; a write never damages a file; a floor decision is bound to the exact proposal and risk table*
+
+### Breaking
+- **`indras-net run` exits 2 if the model gives no answer.** It exited 0 and reported `decision=DENY` before. The ledger gets a `model-unavailable` leaf and no floor decision.
+- **An effect that the executor refuses has `executed=False`** and the event type `effect-refused:<effect>`. It had `executed=True` and `effect-output:<effect>` before. A custom executor says so by returning `Refused(...)`; a plain string still counts as executed.
+- **A write without `content` or `text` is refused.** It wrote an empty file before.
+- **The directory `.indras-net` in a workspace belongs to the executor.** No proposal can read or write it.
+- **`HttpChatModel` follows no redirect** and refuses an API key over plain `http`, except to `localhost` or a loopback address. `allow_cleartext_key=True` or `--allow-cleartext-key` permits it. Such a loopback endpoint is never reached through a proxy. A key with a space, a line break or a non-ASCII character raises `ValueError`, and so does an address that holds a user name or a password, an invalid host or port, or a character that must be percent-encoded. The message repeats no part of the address. An opener installed with `urllib.request.install_opener` is no longer used; pass `transport=` for a certificate or a proxy of your own.
+- **`--model-key-env VAR` exits 2 if `VAR` is not set or empty.** The run continued without a key before.
+- **`jcs_canonicalize` and `cid`** raise `CanonicalizationError` for NaN and infinity, which JSON does not have, and for nesting too deep for the interpreter instead of `RecursionError`.
+- **Every persona genome must be signed again.** The floor binding now covers the table of effect risks and the trusted grant issuers, and carries `binding_version` 2, so a genome from 0.22.0 or earlier is refused with `floor-binding-mismatch`. `floor_binding` raises `ValueError` if an issuer, a forbidden effect or the governance identifier is not a string.
+- **`Yama.evaluate` refuses an envelope that does not match the request:** altered after sealing or never sealed (`floor.T4.envelope_seal_invalid`), from another agent (`floor.T4.envelope_identity_mismatch`), or without an action, for another effect or with other arguments (`floor.T4.effect_envelope_mismatch`). This comes before the honesty checks, so an envelope with both faults is now refused under T4 instead of T3.
+- **A claimed independent review needs proof.** Pass `witness_resolver`, for example `AkashaSutra.find`; without a `check-verdict:PASS` leaf signed by another agent the answer is `floor.T3.unresolved_iterated_witness`. `Swarm.run` passes it, so a subclass of `Yama` that defines `evaluate` needs this keyword argument, and `floor_binding_for` needs a floor with `registry` and `trusted_grant_issuers`. A checker with the same identity as the builder no longer counts.
+- **Capability grants must come from the governance identifier** of the floor. Others are refused with `floor.T4.grant_issuer_untrusted`, even if the grant is for another effect. `Yama(..., trusted_grant_issuers=[...])` names other issuers.
+- **`EffectRegistry.register` raises `ValueError`** for an effect that is already registered, unless `replace=True` is passed. The same holds for an effect given twice to the constructor.
+- **`Occasion` passes `input_label` to `Agent.act`,** so a subclass of `Agent` that defines `act` needs this keyword argument. If nobody states the label, an envelope says `untrusted:unattributed`; it said `trusted:audited` before.
+- **An adapter that raises no longer stops `Agent.act` and `BrahmaPlanner.plan`.** `act` returns an envelope with the status `FAIL` and no action, `plan` returns no sub-tasks, and `plan_and_seal` says why. An adapter must return a `ModelResult`; any other object counts as no answer.
+- **`CooperationRound.run` raises `AgentError` if a model gives no answer.** Silence counted as an identical proposal before, so a round in which no model could be reached was recorded as clean and rewarded.
+- **The text output of `run` and `ledger`** shows every character outside printable ASCII in the task, in text from the model and in text from a file as `<U+XXXX>`. JSON output keeps the task and the output of an effect as they are, and says in the new field `reason` why an occasion has no effect.
+
+### Fixed
+- **A wrong address, a rejected API key or a broken reply looked like a policy refusal,** in the output and in the ledger. Now the run says that the model gave no answer, and why. A checker without an answer votes against the proposal, with the concern `checker-unavailable`, and the memory does not count that as a refusal of the effect; an adapter that raises no longer crashes the run.
+- **A write proposal that used another name for its text emptied an existing file.** Now it is refused, and the system prompt tells the model the argument names of each effect. A write goes to a temporary file first, so a failure leaves the old file whole, and the bytes that it replaces are kept in `.indras-net/previous/<sha256>`. A file that the run may not write stays refused, and an overwritten file keeps its permissions, and its owner where the system allows it.
+- **A refused effect was reported as executed;** see Breaking.
+- **One malformed reply could crash the run** and leave a plan without a decision: half of a surrogate pair, infinity as `causal_rung`, or deep nesting. A proposal that cannot be recorded, or is nested deeper than 256 levels, now counts as an empty proposal, which the floor refuses. If a reply holds no usable proposal, `run` prints its first 200 characters, or why it cannot be recorded.
+- **Text chosen by the model could forge lines in the output of `run` and `ledger`** and send control codes to the terminal.
+- **The API key was sent to whatever host the endpoint redirected to,** and over plain `http` to any host; see Breaking.
+- **The mock model proposed writes without content.** With `--execute` they created empty files. Now it proposes a short note. Regression tests for all of these: `test_model_boundary.py`, `test_execution.py`.
+- **The health monitor never reported a failed welfare guard.** It compared with `fail`, but the value is `FAIL`. A run in which the floor refuses the effect now also gives the reason `welfare-shift-guard-failed`, for example in the `health:` line of `run`. The status stays `WARN`. Regression tests: `test_immune.py`.
+- **A welfare change or a coordination score of NaN or infinity got the reassuring answer:** NaN made `AntiCollusionDetector.scan` report a unanimous group as `CLEAN`, and infinity released the reward. Now `scan` returns `SUSPECT` with the signal `non-finite-input`, and `WelfareConditioner.gate` returns `ZERO`. Regression tests: `test_cooperation.py`.
+- **The sandbox accepted some file names that are reserved on Windows:** `CONIN$`, `CONOUT$`, `COM` and `LPT` followed by a superscript 1, 2 or 3, and a reserved name with a space before the dot, such as `NUL .txt`. It now refuses them on every platform, because a workspace may be copied to Windows later. Regression tests: `test_execution.py`.
+- **A weakened table of effect risks passed as the same floor.** The hash that binds a genome to its floor left the table out, and `register()` silently replaced entries, so a production deployment could be made routine unnoticed; see Breaking.
+- **The floor trusted fields that it did not check:** the seal of the envelope, its agent, its action, the issuer of a grant and a claimed independent review; see Breaking. The issuer is an unsigned string, so that check catches mistakes, not an attacker; only a signed genome proves who issued a grant.
+- **A proposal made from untrusted input was labelled `trusted:audited` in its envelope.** Now the envelopes of the planner, the builder and the checker, and their findings, carry the label that the floor uses. Regression tests for these three: `test_floor_binding.py`.
+- **The licence texts were missing.** `LICENSE-APACHE-2.0.txt` and `LICENSE-CC-BY-4.0.txt` are now in the repository, and the first is also in the package. The note in `LICENSE` that announced them is gone.
+
+### Added
+- `EffectRegistry.digest()` is the content address of the table of effect risks. `AkashaSutra.find(record_id)` returns a leaf or `None`.
+- `ModelResult.error` says why there is no reply, for adapters to set; `RunResult.model_error` reports it.
+- `Refused`, the type of the receipt of a refused effect.
+
+`__version__` → 0.23.0.
+
+---
+
 ## [0.22.0] — 2026-12-24 — *Repairs: the verifier chooses the signature method and key; the approval gate sees every untrusted input and shows the real operation; a HALT is permanent and damaged state is refused; a saved ledger notices deleted records and has one writer at a time*
 
 This release repairs defects in the parts around the floor.

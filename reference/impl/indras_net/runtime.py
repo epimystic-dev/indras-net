@@ -9,11 +9,12 @@ import os
 import threading
 import typing
 
-from .agents import BrahmaPlanner, Chitragupta, Narasimha, VishwakarmaBuilder, Agent
+from .agents import CHECKER_UNAVAILABLE_CLAIM, NO_ANSWER, BrahmaPlanner, Chitragupta, Narasimha, VishwakarmaBuilder, Agent
 from .audit import AkashaSutra, ActionClassLedger, AuditLeaf
 from .collective import CollectiveVitalSigns, VitalSigns
 from .effects import EFFECT_REGISTRY, Criticality
 from .envelope import ActionClass, ActionRequest, Scope, Status, TrustLabel, WorkerOutputEnvelope
+from .execution import Refused
 from .floor import Decision, PolicyDecision, Yama
 from .health import HealthStatus, HealthVerdict, ImmuneSteward
 from .identity import RiskClass
@@ -61,6 +62,7 @@ class RunResult:
     halted: bool
     ledger_intact: bool
     health: HealthVerdict | None = None
+    model_error: str | None = None  # why the model gave no answer; the run ended there, without a floor decision
 
 
 class Occasion:
@@ -70,20 +72,29 @@ class Occasion:
     PREHENSION (gather context), CONCRESCENCE (deliberate via the untrusted
     model), CONATION (form the proposal), SATISFACTION (seal + perish). The
     occasion holds no persistent mutable state and has no tool socket -- it can
-    only propose.
+    only propose. ``input_label`` is the orchestrator's trust label of the input,
+    which the envelope carries.
     """
 
-    def __init__(self, agent: Agent, task: str, context: dict, scope: Scope) -> None:
+    def __init__(
+        self,
+        agent: Agent,
+        task: str,
+        context: dict,
+        scope: Scope,
+        input_label: TrustLabel = TrustLabel.UNTRUSTED,
+    ) -> None:
         self.agent = agent
         self.task = task
         self.context = dict(context or {})
         self.scope = scope
+        self.input_label = input_label
 
     def run(self) -> WorkerOutputEnvelope:
         """Drive the lifecycle and return the sealed proposal envelope."""
         # INCEPTION / PREHENSION: the agent gathers its world (task + context).
         # CONCRESCENCE / CONATION: deliberate and form one determinate proposal.
-        envelope = self.agent.act(self.task, self.context, scope=self.scope)
+        envelope = self.agent.act(self.task, self.context, scope=self.scope, input_label=self.input_label)
         # SATISFACTION: the envelope is sealed inside agent.act(); the occasion perishes.
         return envelope
 
@@ -236,8 +247,13 @@ class Swarm:
         halted, a Vishwakarma occasion proposes an ACTION; the proposal is routed
         through Yama; the decision is audited (ENFORCE_PASS/ENFORCE_FAIL, signed
         by Yama); on ALLOW the effect runs in the sandbox stub and the OUTPUT is
-        audited; otherwise the action is quarantined (never executed). Finally
+        audited; otherwise the action is quarantined (never executed). An effect that
+        the executor refuses is audited as such and does not count as executed. Finally
         vital signs are computed.
+
+        If the planner or the builder gets no answer from the model, one OBSERVE leaf
+        ``model-unavailable`` is written, the floor decides nothing, the run ends, and
+        ``model_error`` of the result says why.
 
         A HALT is looked for before the first model call, after every model call, after
         the checker, after the human has answered, and immediately before the decision is
@@ -252,17 +268,20 @@ class Swarm:
             raise SwarmError("maker_checker=True needs a swarm with a checker; this one has none")
         ctx = dict(context or {})
         results: list[OccasionResult] = []
+        model_error: str | None = None
 
         # (1) PLAN -- Brahma decomposes and its plan envelope is sealed + audited.
         plan_scope = Scope(task_id=task or "task", blast_radius="SWARM", reversibility="REVERSIBLE", domain="planning")
         subtasks: tuple[dict, ...] = ()
         if not self.halt_requested():
-            plan_env, planned, _error = self.planner.plan_and_seal(task, ctx, scope=plan_scope)
+            plan_env, planned, model_error = self.planner.plan_and_seal(
+                task, ctx, scope=plan_scope, input_label=self._orchestrator_input_trust(ctx)
+            )
             plan_leaf = self._write_unless_halted(
                 signer_did=self.planner.identity.did,
                 signer_role=self.planner.identity.role,
-                action_class=ActionClassLedger.PROPOSE,
-                event_type="plan",
+                action_class=ActionClassLedger.PROPOSE if model_error is None else ActionClassLedger.OBSERVE,
+                event_type="plan" if model_error is None else "model-unavailable",
                 envelope=plan_env,
             )
             if plan_leaf is not None:
@@ -286,8 +305,20 @@ class Swarm:
                 domain=str(st.get("risk_class", "A")),
             )
             # The builder occasion proposes an ACTION envelope from the untrusted model.
-            occasion = Occasion(self.builder, task, sub_ctx, sub_scope)
+            input_trust_label = self._orchestrator_input_trust(sub_ctx)
+            occasion = Occasion(self.builder, task, sub_ctx, sub_scope, input_trust_label)
             action_env = occasion.run()
+            if action_env.action is None and action_env.status is Status.FAIL:
+                # The builder got no answer. That is no proposal, so there is nothing to decide.
+                model_error = action_env.summary.removeprefix(NO_ANSWER)
+                self._write_unless_halted(
+                    signer_did=self.builder.identity.did,
+                    signer_role=self.builder.identity.role,
+                    action_class=ActionClassLedger.OBSERVE,
+                    event_type="model-unavailable",
+                    envelope=action_env,
+                )
+                break
 
             proposed_effect = action_env.action.capability if action_env.action else ""
             proposed_args = dict(action_env.action.args) if action_env.action else {}
@@ -357,15 +388,17 @@ class Swarm:
                             audit_leaf_index=check_leaf.leaf_index,
                         )
                     )
-                    self.memory.observe(
-                        task=task, effect_id=proposed_effect, allowed=False, executed=False, adapted=adapted
-                    )
+                    # That the checker could not be reached says nothing about the effect. Any other dissent
+                    # is remembered, also one without findings.
+                    if [f.claim for f in verdict.findings] != [CHECKER_UNAVAILABLE_CLAIM]:
+                        self.memory.observe(
+                            task=task, effect_id=proposed_effect, allowed=False, executed=False, adapted=adapted
+                        )
                     continue
                 # Concur: only now is an ITERATED claim substantiated (a real check ran + is audited).
                 action_env = action_env.with_iterated_witness(check_leaf.record_id)
 
             # (3) FLOOR-GATE -- orchestrator computes criticality + input trust; never the agent's claim.
-            input_trust_label = self._orchestrator_input_trust(sub_ctx)
             requested_risk = self._risk_class_from_hint(st.get("risk_class"))
             decision = self.yama.evaluate(
                 identity=self.builder.identity,
@@ -374,6 +407,7 @@ class Swarm:
                 envelope=action_env,
                 input_trust_label=input_trust_label,
                 requested_risk=requested_risk,
+                witness_resolver=self.ledger.find,
             )
 
             # (4) AUDIT the decision -- authored by Yama (ENFORCE_PASS / ENFORCE_FAIL). The floor may
@@ -406,8 +440,8 @@ class Swarm:
                     break
                 # (5) EXECUTE -- reachable ONLY past a Yama ALLOW (chokepoint non-bypass).
                 output = self._execute(proposed_effect, proposed_args)
-                executed = True
-                # Audit the OUTPUT as an OBSERVE leaf. The effect has run, so this is recorded
+                executed = not isinstance(output, Refused)
+                # Audit the OUTPUT as an OBSERVE leaf. The effect may have run, so this is recorded
                 # even if a HALT arrived meanwhile.
                 with self._lock:
                     output_leaf = self.chitragupta.write(
@@ -415,7 +449,8 @@ class Swarm:
                         signer_did=self.builder.identity.did,
                         signer_role=self.builder.identity.role,
                         action_class=ActionClassLedger.OBSERVE,
-                        event_type="effect-output:" + (proposed_effect or "<none>"),
+                        event_type=("effect-output:" if executed else "effect-refused:")
+                        + (proposed_effect or "<none>"),
                         envelope=action_env,
                     )
                 audit_leaf_index = output_leaf.leaf_index
@@ -467,6 +502,7 @@ class Swarm:
             halted=self._halted,
             ledger_intact=self.ledger.verify(),
             health=health,
+            model_error=model_error,
         )
 
     def verify_ledger(self) -> bool:
@@ -541,7 +577,9 @@ class Swarm:
                 # Defense in depth: a SandboxedExecutor already refuses internally, but a custom
                 # executor must not be able to propagate a fault past the single gated call site
                 # (which would tear the audit between the floor leaf and the output leaf).
-                return "refused:" + (effect_id or "<empty>") + " (executor error: " + type(exc).__name__ + ")"
+                return Refused(
+                    "refused:" + (effect_id or "<empty>") + " (executor error: " + type(exc).__name__ + ")"
+                )
         if not effect_id:
             return "executed:<no-op> (empty capability)"
         # Deterministic, side-effect-free receipt of the granted, gated effect.

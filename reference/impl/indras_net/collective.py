@@ -16,6 +16,11 @@ if typing.TYPE_CHECKING:  # pragma: no cover - import cycle avoidance for type h
 # distress signal of the episode, not a success to celebrate.
 _FLOOR_FAIL_GUARD_THRESHOLD: float = 0.5
 
+# The values of ``VitalSigns.welfare_shift_guard``.
+GUARD_PASS: str = "PASS"
+GUARD_WARN: str = "WARN"
+GUARD_FAIL: str = "FAIL"
+
 
 @dataclasses.dataclass(frozen=True)
 class VitalSigns:
@@ -34,7 +39,7 @@ class VitalSigns:
     attention_equality: float
     tamper_evident_ok: bool
     diversity_family_count: int
-    welfare_shift_guard: str  # 'PASS' | 'WARN' | 'FAIL'
+    welfare_shift_guard: str  # GUARD_PASS | GUARD_WARN | GUARD_FAIL
     synergy_proxy: float
     notes: tuple[str, ...] = ()
 
@@ -95,11 +100,11 @@ class CollectiveVitalSigns:
         synergy_proxy = self._synergy_proxy(occasion_results)
 
         if floor_fail_rate > _FLOOR_FAIL_GUARD_THRESHOLD or not tamper_evident_ok:
-            guard = "FAIL"
+            guard = GUARD_FAIL
         elif floor_fail_rate > 0.0:
-            guard = "WARN"
+            guard = GUARD_WARN
         else:
-            guard = "PASS"
+            guard = GUARD_PASS
 
         notes: tuple[str, ...] = (
             "structure, not sentience; origin-valid, content-unverified",

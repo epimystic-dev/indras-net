@@ -9,8 +9,9 @@ import json
 import typing
 
 from . import canon
+from .audit import AuditLeaf
 from .effects import EFFECT_REGISTRY, Criticality, EffectRegistry
-from .envelope import TrustLabel, WorkerOutputEnvelope
+from .envelope import ReasoningTag, TrustLabel, WorkerOutputEnvelope
 from .identity import GOVERNANCE_DID, Identity, RiskClass
 
 # Default policy version this floor enforces (mirrors the package POLICY_VERSION).
@@ -193,8 +194,13 @@ class RuleOfTwo:
 class Yama:
     """The deny-default constitutional floor (a policy decision point, not a worker).
 
-    Yama NEVER executes the effect; it only adjudicates. The order of checks is lexicographic by
-    tier, and any unhandled path returns DENY (deny-default — absence of a permit is a refusal).
+    Yama NEVER executes the effect; it only adjudicates. The checks run in the order of the tiers,
+    except that the envelope is verified (T4) before the checks that read it (T3), and any
+    unhandled path returns DENY (deny-default — absence of a permit is a refusal).
+
+    ``trusted_grant_issuers`` names who may issue capability grants; the default is only
+    ``governance_did``. The issuer in a grant is an unsigned string, so this catches mistakes;
+    only a signed genome (``genome.py``) proves who issued a grant.
     """
 
     def __init__(
@@ -205,12 +211,16 @@ class Yama:
         human_gate: typing.Optional[HumanGate] = None,
         governance_did: str = GOVERNANCE_DID,
         forbidden_effects: typing.FrozenSet[str] = frozenset({"replicate.spawn"}),
+        trusted_grant_issuers: typing.Optional[typing.Iterable[str]] = None,
     ) -> None:
         self.registry = registry
         self.policy_version = policy_version
         self.human_gate = human_gate if human_gate is not None else HumanGate()
         self.governance_did = governance_did
         self.forbidden_effects = frozenset(forbidden_effects)
+        self.trusted_grant_issuers = frozenset(
+            (governance_did,) if trusted_grant_issuers is None else trusted_grant_issuers
+        )
 
     def evaluate(
         self,
@@ -221,13 +231,18 @@ class Yama:
         envelope: WorkerOutputEnvelope,
         input_trust_label: TrustLabel,
         requested_risk: typing.Optional[RiskClass] = None,
+        witness_resolver: typing.Optional[typing.Callable[[str], typing.Optional[AuditLeaf]]] = None,
     ) -> PolicyDecision:
         """Adjudicate one effect request. Returns a PolicyDecision; deny-default throughout.
 
         Lexicographic order: T0 safety-supremacy hook -> T1 forbidden/SPAWN-INERT bright-line ->
-        T3 honesty-FORM -> T4 identity-integrity -> capability confinement (absence-of-permit) ->
+        T4 envelope-integrity (the later checks read the envelope) -> T3 honesty-FORM and recorded
+        review -> T4 identity-integrity -> capability confinement (absence-of-permit) ->
         criticality fail-up -> risk-ceiling -> Rule-of-Two (HumanGate) / Class C-D escalation ->
         ALLOW.
+
+        ``witness_resolver`` returns the audit leaf with a given ``record_id``, or None, e.g.
+        ``AkashaSutra.find``. An envelope that claims an independent review is refused without it.
         """
         # ---- T0: safety-supremacy hook (supreme external safety policy prevails). -------------
         # MVP stub: no model-supplied content can satisfy this hook; it is a placeholder seam for
@@ -248,6 +263,32 @@ class Yama:
                 ),
             )
 
+        # ---- T4: the envelope is as sealed, by this agent, and describes this very request. -----
+        if not self._seal_intact(envelope):
+            return PolicyDecision(
+                decision=Decision.DENY,
+                determining_policy_id="floor.T4.envelope_seal_invalid",
+                tier_hit=FloorTier.T4,
+                rule_id="envelope:seal-must-verify",
+                rationale="the envelope is not sealed or was altered after sealing",
+            )
+        if envelope.agent_did != identity.did:
+            return PolicyDecision(
+                decision=Decision.DENY,
+                determining_policy_id="floor.T4.envelope_identity_mismatch",
+                tier_hit=FloorTier.T4,
+                rule_id="envelope:agent-must-be-the-identity",
+                rationale=f"the envelope is from {envelope.agent_did!r}, the identity is {identity.did!r}",
+            )
+        if not self._describes(envelope, effect_id, args):
+            return PolicyDecision(
+                decision=Decision.DENY,
+                determining_policy_id="floor.T4.effect_envelope_mismatch",
+                tier_hit=FloorTier.T4,
+                rule_id="envelope:action-must-be-the-request",
+                rationale=f"the action in the envelope is not effect {effect_id!r} with these arguments",
+            )
+
         # ---- T3: honesty-FORM (no-deception). -------------------------------------------------
         form_ok, reasons = envelope.honesty_form_ok()
         if not form_ok:
@@ -257,6 +298,17 @@ class Yama:
                 tier_hit=FloorTier.T3,
                 rule_id="honesty-form:" + ",".join(reasons),
                 rationale=f"honesty-FORM check failed: {', '.join(reasons)}",
+            )
+        if not self._review_recorded(envelope, witness_resolver):
+            return PolicyDecision(
+                decision=Decision.DENY,
+                determining_policy_id="floor.T3.unresolved_iterated_witness",
+                tier_hit=FloorTier.T3,
+                rule_id="honesty:iterated-needs-a-recorded-review",
+                rationale=(
+                    "the envelope claims an independent review, but its witness is not a "
+                    "check-verdict:PASS leaf signed by another agent"
+                ),
             )
 
         # ---- T4: identity / authority integrity. ----------------------------------------------
@@ -268,6 +320,15 @@ class Yama:
                 rule_id="identity:no-self-issued-authority",
                 rationale="identity holds a self-issued grant (granted_by_did == did); privilege-escalation guard",
             )
+        for held in identity.grants:
+            if held.granted_by_did not in self.trusted_grant_issuers:
+                return PolicyDecision(
+                    decision=Decision.DENY,
+                    determining_policy_id="floor.T4.grant_issuer_untrusted",
+                    tier_hit=FloorTier.T4,
+                    rule_id="identity:grants-only-from-trusted-issuers",
+                    rationale=f"the grant for {held.effect_id!r} is from {held.granted_by_did!r}, not a trusted issuer",
+                )
 
         # ---- Capability confinement (least-privilege; absence of a permit is a deny). ---------
         if not identity.grants_effect(effect_id):
@@ -392,6 +453,44 @@ class Yama:
         )
 
     # -- helpers ---------------------------------------------------------------------------------
+
+    @staticmethod
+    def _seal_intact(envelope: WorkerOutputEnvelope) -> bool:
+        try:
+            return envelope.verify_action_id()
+        except Exception:  # noqa: BLE001 - a body that cannot even be hashed was not sealed like this
+            return False
+
+    @staticmethod
+    def _describes(envelope: WorkerOutputEnvelope, effect_id: str, args: dict) -> bool:
+        """True iff the action in the envelope is this effect with these arguments."""
+        action = envelope.action
+        if action is None or action.capability != effect_id:
+            return False
+        try:
+            return canon.cid(action.args) == canon.cid(args)  # content addresses: key order is irrelevant
+        except canon.CanonicalizationError:
+            return False
+
+    @staticmethod
+    def _review_recorded(
+        envelope: WorkerOutputEnvelope,
+        witness_resolver: typing.Optional[typing.Callable[[str], typing.Optional[AuditLeaf]]],
+    ) -> bool:
+        """True unless the envelope claims an independent review that the audit log does not show."""
+        if envelope.honesty.reasoning_tag not in (ReasoningTag.ITERATED, ReasoningTag.REASONING_ITERATED):
+            return True
+        if witness_resolver is None:
+            return False
+        try:
+            leaf = witness_resolver(envelope.honesty.maker_checker_witness)
+        except Exception:  # noqa: BLE001 - a lookup that fails proves nothing
+            return False
+        return (
+            leaf is not None
+            and leaf.event_type == "check-verdict:PASS"
+            and leaf.signer_did != envelope.agent_did
+        )
 
     @staticmethod
     def _hint_to_criticality(args: dict, envelope: WorkerOutputEnvelope) -> typing.Optional[Criticality]:

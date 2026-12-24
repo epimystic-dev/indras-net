@@ -44,13 +44,15 @@ def jcs_canonicalize(obj: Any) -> bytes:
     """RFC-8785-style canonical JSON bytes: sorted keys, no whitespace, UTF-8.
 
     Deterministic for any JSON-serializable object: the same logical object
-    produces identical bytes regardless of original key order.
+    produces identical bytes regardless of original key order. Raises
+    CanonicalizationError for anything else, including NaN, infinity, a lone
+    surrogate and nesting that is too deep for the interpreter.
     """
     try:
         return json.dumps(
-            obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         ).encode("utf-8")
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise CanonicalizationError(str(exc)) from exc
 
 
