@@ -6,7 +6,7 @@
 
 - **Maker–checker by default.** Substantive material is drafted by one process and adversarially reviewed by an independent one *before* acceptance. Where that review actually ran, it is claimed honestly; where it did not, no such claim is made.
 - **Machine-authored, human-accountable.** Much of the drafting is machine-authored. That is disclosed plainly here rather than hidden. A human reviews and owns every acceptance — machine authorship never means "no one is responsible."
-- **Honest about provenance.** Ideas adopted from the research literature are credited in [`docs/10-related-work-and-state-of-the-art.md`](docs/10-related-work-and-state-of-the-art.md). This work is original synthesis; it does not reproduce third-party copyrighted text.
+- **Honest about provenance.** Ideas adopted from the research literature are credited in [`docs/10-related-work-and-state-of-the-art.md`](docs/10-related-work-and-state-of-the-art.md). This work is an original synthesis. The only quotations from a copyrighted work stand in [`reference/impl/DERIVATION.md`](reference/impl/DERIVATION.md); [`NOTICE`](NOTICE) names their licence.
 
 ## On naming
 

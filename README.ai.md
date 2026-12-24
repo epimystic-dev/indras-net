@@ -11,7 +11,7 @@ status: design-stage; NOT a validated/deployed system
 reasoning_posture: rung-2 (interventional — "what holds if built as specified"); never rung-3
 core_thesis: "the model only proposes; a deterministic harness disposes, and records everything"
 vendor_neutral: true   # no commercial AI vendor/product/model is named or load-bearing
-license: Apache-2.0
+license: Apache-2.0   # code and documents; not the quotations in reference/impl/DERIVATION.md, see NOTICE
 publisher: Epimystic (a human-machine hybrid intelligence)
 counts: { docs: 26, wire_contracts: 6, demo_scenarios: 8, impl_deps: 0 }
 authoritative_files:

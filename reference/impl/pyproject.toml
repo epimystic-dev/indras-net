@@ -9,7 +9,7 @@ description = "Reference implementation of the core spine of Indra's Net — an 
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-license-files = ["LICENSE", "LICENSE-APACHE-2.0.txt"]
+license-files = ["LICENSE"]
 authors = [{ name = "Epimystic" }]
 keywords = [
   "swarm-intelligence",

@@ -55,7 +55,7 @@ Nothing yet. Forthcoming work is tracked as **open problems** inside the relevan
 - **A weakened table of effect risks passed as the same floor.** The hash that binds a genome to its floor left the table out, and `register()` silently replaced entries, so a production deployment could be made routine unnoticed; see Breaking.
 - **The floor trusted fields that it did not check:** the seal of the envelope, its agent, its action, the issuer of a grant and a claimed independent review; see Breaking. The issuer is an unsigned string, so that check catches mistakes, not an attacker; only a signed genome proves who issued a grant.
 - **A proposal made from untrusted input was labelled `trusted:audited` in its envelope.** Now the envelopes of the planner, the builder and the checker, and their findings, carry the label that the floor uses. Regression tests for these three: `test_floor_binding.py`.
-- **The licence texts were missing.** `LICENSE-APACHE-2.0.txt` and `LICENSE-CC-BY-4.0.txt` are now in the repository, and the first is also in the package. The note in `LICENSE` that announced them is gone.
+- **The licence of the documents was unclear:** `LICENSE` said CC-BY-4.0, the READMEs Apache-2.0. The whole work is now under Apache-2.0, and `LICENSE` holds the official text, which was missing up to 0.22.0. The separate files `LICENSE-APACHE-2.0.txt` and `LICENSE-CC-BY-4.0.txt`, which the first commit of 0.23.0 held, are gone. A copy received under CC-BY-4.0 may still be used under it. The quotations in `reference/impl/DERIVATION.md` keep the licence named there.
 
 ### Added
 - `EffectRegistry.digest()` is the content address of the table of effect risks. `AkashaSutra.find(record_id)` returns a leaf or `None`.

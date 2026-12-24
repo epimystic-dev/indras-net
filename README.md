@@ -303,8 +303,7 @@ indras-net/
 ├─ GLOSSARY.md            ← role-name → plain-gloss disambiguation (read first)
 ├─ CHANGELOG.md           ← design evolution, release by release
 ├─ AUTHORSHIP.md          ← how this was produced, and by whom
-├─ LICENSE · NOTICE       ← Apache-2.0
-├─ LICENSE-APACHE-2.0.txt · LICENSE-CC-BY-4.0.txt   ← the full texts of the licences named in LICENSE
+├─ LICENSE · NOTICE       ← Apache-2.0, for the code and the documents
 ├─ docs/                  ← 26 architecture documents + REFERENCES.md
 ├─ agents/                ← instantiated persona triads (SOUL / INSTRUCTIONS / IDENTITY)
 └─ reference/
@@ -344,7 +343,7 @@ The design evolution is recorded in [`CHANGELOG.md`](CHANGELOG.md); the prioriti
 
 ## License & authorship
 
-Licensed under **Apache-2.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE); every source file carries an SPDX header.
+Licensed under **Apache-2.0**, the code and the documents alike — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE); every source file carries an SPDX header. The quotations in [`reference/impl/DERIVATION.md`](reference/impl/DERIVATION.md) are not covered by it; the note there names their licence.
 
 Indra's Net is a project of **Epimystic** — a codex of the knowable and the unknowable. See [epimystic.com](https://epimystic.com). Produced by a **human–machine hybrid intelligence under maker-checker review** — see [`AUTHORSHIP.md`](AUTHORSHIP.md).
 

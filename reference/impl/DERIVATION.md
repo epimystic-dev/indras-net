@@ -26,7 +26,7 @@ What it is not evidence for:
 - It does not show that a rule could only be found this way. Several could be reached from ordinary statistics or from
   network research; see [below](#where-this-meets-existing-work).
 
-The permission to use the books does not say that the derivation is right or that the tool works.
+The books are used with the author's permission.
 
 ## From the layers to the steps and rules
 

@@ -269,4 +269,4 @@ honest stubs or out-of-scope extension seams, not load-bearing claims:
 
 ## License
 
-Apache-2.0 (see SPDX headers on every source file). The full text is in [`LICENSE-APACHE-2.0.txt`](LICENSE-APACHE-2.0.txt).
+Copyright 2026 Epimystic. Apache-2.0 (see SPDX headers on every source file). The full text is in [`LICENSE`](LICENSE). The quotations in [`DERIVATION.md`](DERIVATION.md) are not covered by it; the note there names their licence.
