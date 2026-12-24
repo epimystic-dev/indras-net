@@ -57,7 +57,7 @@ The role names below are **coordination glosses**, not theology:
 pip install ./reference/impl          # provides the `indras-net` command
 
 indras-net version
-indras-net demo                       # the full 6-scenario demonstration
+indras-net demo                       # the full 8-scenario demonstration
 indras-net demo --scenario closeloop  # one scenario (see `indras-net scenarios`)
 indras-net run "summarize the quarterly report"   # gate a single task end-to-end
 ```
@@ -75,11 +75,11 @@ indras-net run "summarize the quarterly report"   # gate a single task end-to-en
 ## Run it from source (no install required)
 
 ```bash
-# end-to-end demonstration of all six scenarios
+# end-to-end demonstration of all eight scenarios
 cd reference/impl && python run_demo.py
 cd reference/impl && python -m indras_net demo    # equivalent, via the package
 
-# a single scenario: {all, happy, floor, tamper, confine, halt, closeloop}
+# a single scenario: {all, happy, floor, tamper, confine, halt, closeloop, genesis, cooperation}
 cd reference/impl && python run_demo.py --scenario floor
 
 # closeloop exercises the v0.6–v0.8 subsystems: maker-checker earns ITERATED,
@@ -102,7 +102,7 @@ No third-party packages are required. Everything uses the Python standard librar
 
 ```
 reference/impl/
-├─ run_demo.py            # end-to-end demo: happy / floor / tamper / confine / halt / closeloop
+├─ run_demo.py            # end-to-end demo: happy / floor / tamper / confine / halt / closeloop / genesis / cooperation
 ├─ README.md             # this file
 ├─ indras_net/           # the package (the deterministic harness)
 │  ├─ __init__.py        # curated public surface + __version__ / SCHEMA_VERSION / POLICY_VERSION
@@ -114,6 +114,8 @@ reference/impl/
 │  ├─ audit.py           # Akasha-Sutra: append-only hash-chained ledger (Chitragupta-only)
 │  ├─ floor.py           # Yama: deterministic deny-default floor (T0..T4), Rule-of-Two, HumanGate
 │  ├─ collective.py      # honest collective vital-signs proxy (structure, not sentience)
+│  ├─ centres.py         # whom do the agents follow? per-scope reading + rules (observe-only; see CENTRES.md)
+│  ├─ centres_io.py      # logs, mandates, sealed envelopes, text/JSON for centres; `indras-net centres`
 │  ├─ memory.py          # SwarmMemory: capability-layer adaptation (avoid-repeated-denial); never gates safety
 │  ├─ health.py          # ImmuneSteward (Dhanvantari): WARN on anomaly, HALT on a substrate breach
 │  ├─ agents.py          # Brahma planner, Vishwakarma builder, Narasimha checker, Chitragupta writer
@@ -128,6 +130,7 @@ reference/impl/
    ├─ test_makerchecker.py # independent checker earns ITERATED; dissent holds the action
    ├─ test_memory.py     # avoid-repeated-denial adaptation; never grants capability
    ├─ test_immune.py     # steward WARNs on monoculture, HALTs on a substrate breach
+   ├─ test_centres.py    # planted leads found, flat groups quiet; every rule and step (+ _io, _docs)
    └─ test_reparative.py # REPARATIVE leaf appended after a preserved ENFORCE_FAIL
 ```
 
@@ -159,7 +162,7 @@ reference/impl/
 
 ---
 
-## Implemented subsystems (v0.4 → v0.20)
+## Implemented subsystems (v0.4 → v0.21)
 
 Beyond the core spine, these are **built and tested** — not stubs:
 
@@ -189,6 +192,11 @@ Beyond the core spine, these are **built and tested** — not stubs:
   the *same* coordination machinery yields opposite verdicts under welfare-conditioning
   (welfare up → pay + clean; welfare down → flag + collusion), all audited. In-process only;
   no socket, no cross-trust-boundary surface.
+
+- **Whom do the agents follow?** (v0.21) — `centres.py`: reads a log of stated positions and says, scope by scope,
+  whether the others follow one agent, and whether that is the agent named for it. Separate steps, no score,
+  observe-only. Do your agents follow one of them? `indras-net centres LOG --saw-earlier`; guide in [`CENTRES.md`](CENTRES.md), where the questions
+  come from in [`DERIVATION.md`](DERIVATION.md).
 
 ---
 

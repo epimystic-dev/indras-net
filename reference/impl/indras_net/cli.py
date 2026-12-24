@@ -10,9 +10,11 @@ tamper-evident ledger — that is the load-bearing part this CLI exposes.
 from __future__ import annotations
 
 import argparse
+import functools
 import typing
 
 from . import __version__
+from .centres_io import run_command, usage_error
 
 _TAGLINE = "[a green decision is 'origin-valid, content-unverified' -- never 'verified-safe']"
 
@@ -205,6 +207,13 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _cmd_centres(args: argparse.Namespace) -> int:
+    """Read a log of stated positions and report, per scope, whether the others follow one agent."""
+    import sys
+
+    return run_command(args, sys.stdout, sys.stderr, __version__)
+
+
 def main(argv: typing.Optional[typing.List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="indras-net",
@@ -273,10 +282,25 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
     p_lg.add_argument("--json", action="store_true", help="emit the leaves as JSON")
     p_lg.set_defaults(func=_cmd_ledger)
 
+    p_ce = sub.add_parser(
+        "centres", allow_abbrev=False, help="read a log of agents' positions: does one agent lead a scope?",
+        epilog='An entry: {"agent": "cedar", "item": "q17", "round": 1, "says": "B"}. The guide is CENTRES.md, next to the package README.',
+    )
+    p_ce.error = functools.partial(usage_error, p_ce)  # type: ignore[method-assign]
+    p_ce.add_argument("log", nargs="+", metavar="LOG", help="JSON Lines file(s), read as one log in the order given")
+    p_ce.add_argument("--mandates", action="append", metavar="FILE", help="the named lead of each scope, with review dates (JSON)")
+    p_ce.add_argument("--map", action="append", metavar="FIELD=KEY", help="use the log's own field name, e.g. says=answer")
+    p_ce.add_argument("--saw-earlier", action="store_true", help="every agent saw everything said earlier on the item")
+    p_ce.add_argument("--disable", action="append", metavar="RULE", help="switch a rule off, e.g. CEN-003 (repeatable)")
+    p_ce.add_argument("--json", action="store_true", help="emit the report as one JSON document")
+    p_ce.set_defaults(func=_cmd_centres)
+
     sub.add_parser("scenarios", help="list the available demo scenarios").set_defaults(func=_cmd_scenarios)
     sub.add_parser("version", help="print the version").set_defaults(func=_cmd_version)
 
-    args = parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        (p_ce if args.command == "centres" else parser).error("unrecognized arguments: " + " ".join(unknown))
     if not getattr(args, "command", None):
         parser.print_help()
         return 0

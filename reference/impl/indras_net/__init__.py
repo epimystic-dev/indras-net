@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 # -- version + protocol constants -----------------------------------------
-__version__: str = "0.20.0"
+__version__: str = "0.21.0"
 SCHEMA_VERSION: str = "1.0.0"
 POLICY_VERSION: str = "1.0.0"
 
@@ -105,6 +105,23 @@ from .cooperation import (
 
 # -- minimal in-process multiplicity (cooperation == collusion, demonstrated) -
 from .market import Contribution, CooperationRound, MONITOR_DID, RoundResult
+
+# -- whom the agents follow (observe-only reading of a log, compared with the named leads) -
+from .centres import (
+    CENTRE_RULES,
+    CentreFinding,
+    CentreReport,
+    CentreRule,
+    CentresError,
+    FindingSeverity,
+    LeadStatus,
+    Mandate,
+    ScopeReading,
+    Turn,
+    TurnLog,
+    read_centres,
+)
+from .centres_io import file_report, load_mandates, load_turns, turns_from_envelopes, with_reads
 
 # -- honest collective vital signs ----------------------------------------
 from .collective import CollectiveVitalSigns, VitalSigns
@@ -229,6 +246,24 @@ __all__ = [
     "Contribution",
     "RoundResult",
     "MONITOR_DID",
+    # centres (whom the agents follow)
+    "CENTRE_RULES",
+    "CentreFinding",
+    "CentreReport",
+    "CentreRule",
+    "CentresError",
+    "FindingSeverity",
+    "LeadStatus",
+    "Mandate",
+    "ScopeReading",
+    "Turn",
+    "TurnLog",
+    "read_centres",
+    "file_report",
+    "load_mandates",
+    "load_turns",
+    "turns_from_envelopes",
+    "with_reads",
     # collective
     "CollectiveVitalSigns",
     "VitalSigns",

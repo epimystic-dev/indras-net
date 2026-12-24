@@ -147,7 +147,7 @@ docs/23   formal models & verification; four-layer assurance; "verify the cage, 
 docs/REFERENCES.md   empirical anchors, evidentiary status, substrate, substantiation backlog
 
 reference/schemas/   worker-output-envelope · identity-bundle · capability-token · audit-entry · federation-handshake · policy-decision  (JSON-Schema 2020-12)
-reference/impl/      stdlib-only Python: canon, effects, identity, model, envelope, audit, floor, collective, memory, health, agents, runtime + run_demo + tests
+reference/impl/      stdlib-only Python: canon, effects, identity, model, envelope, audit, floor, collective, memory, health, agents, runtime, centres + run_demo + tests
 agents/              instantiated SOUL/INSTRUCTIONS/IDENTITY persona triads
 ```
 
@@ -156,7 +156,7 @@ agents/              instantiated SOUL/INSTRUCTIONS/IDENTITY persona triads
 ## 7. Scope — what is implemented vs specified
 
 ```yaml
-implemented_and_tested:    # reference/impl/, 135 tests, zero-dep default
+implemented_and_tested:    # reference/impl/, 135 tests of the harness and more than 170 of centres, zero-dep default
   - deterministic policy floor (deny-default, non-bypass, tiers, Rule-of-Two→HumanGate)
   - capability confinement (least privilege, no self-grant)
   - tamper-evident hash-chained audit ledger (exclusive writer, action-class authority)
@@ -171,6 +171,7 @@ implemented_and_tested:    # reference/impl/, 135 tests, zero-dep default
   - welfare-conditioner (never rewards bare agreement; PAY only on principal-welfare gain — threshold-independent)
   - anti-collusion detector (OBSERVE-ONLY; no acting method; calibration-free signals only; MI/stego/calibrated-FPR named-and-deferred)
   - in-process multiplicity (>=2-agent CooperationRound; cooperation == collusion DEMONSTRATED — same machinery, opposite verdicts under welfare-conditioning)
+  - reader of follow relations (centres; OBSERVE-ONLY; per-scope steps, no score; compares leads with named mandates; simulated logs only)
 implemented_optional:       # opt-in extras; the zero-dep/mock/deny-default path stays the default
   - real (untrusted) model adapter (HttpChatModel over any chat-completions HTTP API)
   - sandboxed effect execution (path-confined; no network/subprocess)

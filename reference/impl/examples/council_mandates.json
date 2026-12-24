@@ -1,0 +1,16 @@
+{
+  "mandates": [
+    {
+      "agent": "cedar",
+      "scope": "contracts",
+      "from": "2026-10-01",
+      "review_by": "2026-12-31"
+    },
+    {
+      "agent": "atlas",
+      "scope": "contracts",
+      "from": "2026-11-09",
+      "review_by": "2027-02-15"
+    }
+  ]
+}

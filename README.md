@@ -198,14 +198,22 @@ The spine is no longer only on paper. [`reference/impl/`](reference/impl/) is a 
 cd reference/impl && python run_demo.py                        # the 8-scenario demo
 cd reference/impl && python run_demo.py --scenario genesis     # the floor is non-strippable by construction
 cd reference/impl && python run_demo.py --scenario cooperation # cooperation == collusion, demonstrated
-cd reference/impl && python -m unittest -v                     # 135 tests that PROVE the invariants
+cd reference/impl && python -m unittest -v                     # 135 tests that PROVE the invariants, and those of `centres`
 ```
 
-**135 passing tests** demonstrate the guarantees *as code*:
+**135 passing tests** demonstrate the guarantees *as code* (more than 170 others check `centres`, a statistical reader, on simulated logs):
 
 - **The core spine** — floor non-bypass (deny-default), audit tamper-evidence (mutating a past leaf flips `verify()`), the exclusive-writer fence, capability confinement, Rule-of-Two escalation to a deny-by-default human gate, FAIL-propagation, and HALT corrigibility with no unpause path.
 - **The adaptation & health subsystems** — a *reparative* correction-ledger that appends after a **preserved** violation rather than erasing it; **maker-checker** (the independent, different-family checker that earns `ITERATED`); **memory** that adapts each interaction yet provably never grants a capability; and the **immune system** that WARNs on monoculture and HALTs on a substrate breach.
 - **The restraint-first track** — a signed, boot-checked **genome** that makes the floor *non-strippable by construction* (a genome that edits away the floor, corrigibility, or zero-self-preservation does not boot); the **welfare-conditioner** that never rewards bare agreement and the **observe-only anti-collusion detector** (it files evidence, never acts); and a minimal in-process **multiplicity** round that makes *cooperation == collusion* a demonstrated invariant — the same coordination machinery yields opposite verdicts under welfare-conditioning.
+
+**Do your own agents all follow one of them?** `centres` reads a log of who said what and answers that for each subject:
+
+```bash
+cd reference/impl && python -m indras_net centres examples/council.jsonl --saw-earlier
+```
+
+How to use it on your own log, and how often it is wrong: [`CENTRES.md`](reference/impl/CENTRES.md). It is for software agents, not for judging people.
 
 The executable build is complete and **opt-in**: a real (untrusted) model adapter, a path-confined sandbox, durable tamper-evident persistence, real Ed25519 signing, and a real human-gate transport all ship as optional extras over the zero-dependency default. What stays **deferred by design** — its full form held back by the architecture's own philosophy — is the longer-horizon vision: inter-swarm federation, real self-replication, the open-ended role-genesis *synthesis engine*, and the live neuromorphic bus. The full scope statement is in [`reference/impl/README.md`](reference/impl/README.md).
 
@@ -324,6 +332,7 @@ Pick the door that fits you:
 | Core spine (floor · audit · identity · envelope · effects · collective) | **documented + runnable + tested** |
 | Adaptation & health (maker-checker · memory · immune · reparation) | **documented + runnable + tested** |
 | Restraint-first track (signed genome · welfare-conditioner + anti-collusion detector · in-process multiplicity) | **documented + runnable + tested** |
+| Do the agents follow one of them? ([`indras-net centres`](reference/impl/CENTRES.md): does one agent lead a scope, and is it the one named for it?) | **documented + runnable + tested on simulated logs** |
 | Real (untrusted) model adapter, sandboxed execution, persistence, real signing, human-gate transport | **runnable as opt-in extras (zero-dep default unchanged)** |
 | Federation, real self-replication, open-ended role-genesis synthesis engine, live neuromorphic bus | **documented; deferred by design** |
 | End-to-end empirical validation against an adaptive red team | **open — the work after the document set** |

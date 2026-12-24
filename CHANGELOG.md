@@ -21,6 +21,39 @@ Nothing yet. Forthcoming work is tracked as **open problems** inside the relevan
 
 ---
 
+## [0.21.0] — 2026-12-24 — *Whom do the agents follow? A reader for quiet centres*
+
+"No jewel is the center" was a principle that nothing measured. The vital signs count how evenly agents **speak**; this
+release reads whom they **follow**. Observe-only. No safety-floor or wire-contract change; the 135 existing
+tests are unchanged, and more than 170 are new.
+
+### Added
+- **`centres.py`**: reads a log of stated positions and answers per scope whether one agent leads, in separate steps
+  (a real difference, not only one follower, both halves of the log, main direction, gives in less itself), never as a
+  score. A judge or coordinator whose ruling the others file leads by its last word. Compares the leads with named
+  mandates: another agent leads, no mandate, one agent leads everything, review date passed, handover on paper only,
+  nobody took over, an agent that never keeps its own position, a mandate that cannot be checked. "No single lead" is
+  said only if a strong lead would have shown in at least 95 of 100 such logs, worked out exactly; otherwise the answer
+  is "cannot be decided", with the reason.
+- **`centres_io.py`**: JSON Lines logs with their own key names, mandates, and this package's sealed envelopes in
+  ledger order; `with_reads()` fills the contract field `provenance.input_cids`, which the runtime leaves empty.
+- **`indras-net centres`**, the guide [`CENTRES.md`](reference/impl/CENTRES.md), an example, and a simulation of how
+  often the reader is wrong. Where its questions come from: [`DERIVATION.md`](reference/impl/DERIVATION.md).
+
+### Changed
+- **`pyproject.toml`**: the licence is given as an SPDX expression with `license-files`, which needs `setuptools>=77` to
+  build. The licence itself is unchanged.
+
+### Honest residual
+- Tried on simulated logs only. It needs short comparable positions, about 40 questions with four agents to find a
+  strong lead and 60 to 100 to say that there is none. In a group that always talks in the same order it hardly ever says
+  so, and a lead that speaks first is often left undecided. A saved ledger alone cannot be read, because it holds hashes.
+  The set-points are ours and uncalibrated on real groups. It is for software agents and must not be used to judge people.
+
+`__version__` → 0.21.0.
+
+---
+
 ## [0.20.0] — 2026-06-24 — *Restraint-first hardening (3/3): minimal in-process multiplicity — `cooperation == collusion`, demonstrated*
 
 The capstone of the restraint-first track. The spine could only ever run **one sequential occasion at a time**, so agents had no channel to coordinate through — which meant the architecture's *"single most important safety insight"* (cooperation and collusion are the same machinery with opposite valence) was true only **vacuously**, because collusion was structurally impossible. This release runs **≥ 2 agents in one shared round** (in-process, synchronous — **no socket, no cross-trust-boundary surface**) and applies the Phase-8 restraints to their joint behaviour, so the invariant becomes **demonstrated** rather than asserted. No safety-floor or wire-contract change; **128 → 135 tests**.
