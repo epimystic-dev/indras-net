@@ -326,7 +326,7 @@ def _load_or_new_state(state_dir: str):
         if anchor == "missing":
             print(
                 "warning: %s.head was missing, so deleted records would have gone unnoticed; it is created "
-                "now for the %d leaves found. Expected once, after an upgrade from 0.20.0 or earlier."
+                "now for the %d leaves found. Expected once, after an upgrade from 0.21.0 or earlier."
                 % (ledger_path, len(ledger)),
                 file=sys.stderr,
             )

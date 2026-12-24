@@ -199,6 +199,17 @@ class TestRepository(unittest.TestCase):
             self.assertEqual(re.findall(r"\b(\d+)-scenario demo", read(name, root=ROOT)), [str(count)], name)
         self.assertRegex(read("CHANGELOG.md", root=ROOT), r"(?m)^## \[0\.21\.0\] \u2014 2026-12-24 ")
 
+    def test_the_file_maps_name_every_file(self):
+        tree = read("README.md").split("\n## File map\n")[1].split("\n## ")[0]
+        index = next(line for line in read("README.ai.md", root=ROOT).splitlines() if line.startswith("reference/impl/ "))
+        for folder in ("indras_net", "tests"):
+            files = sorted(name for name in os.listdir(os.path.join(IMPL, folder)) if name.endswith(".py"))
+            mapped = tree.split("\u251c\u2500 indras_net/")[1].split("\u2514\u2500 tests/")[folder == "tests"]
+            self.assertEqual(sorted(re.findall(r"\u2500 (\w+\.py) ", mapped)), files)
+            if folder == "indras_net":
+                words = re.findall(r"\w+", index)
+                self.assertEqual([name for name in files if name[0] != "_" and name[:-3] not in words], [])
+
     def test_new_files_are_plain_ascii_with_unix_line_ends(self):
         for name in NEW:
             with open(os.path.join(IMPL, name), "rb") as fh:

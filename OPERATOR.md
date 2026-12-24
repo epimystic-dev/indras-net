@@ -51,8 +51,8 @@ indras-net run "..." --json              # the same, as structured JSON (every d
 
 | Flag | Turns on | Default (safe) | Watch out for |
 |---|---|---|---|
-| `--model-endpoint URL --model NAME` | a real **untrusted** model over a chat-completions HTTP API | the reproducible mock | the model is *untrusted* — a hostile/malformed reply is parsed safely and gated, never obeyed. If it gives no answer, the run exits 2. `http(s)` only. Pass the key via `--model-key-env VAR`, **never on the command line**. See [Connecting a model](#connecting-a-model). |
-| `--execute --workspace DIR` | real, **sandboxed** effect execution | a side-effect-free receipt | effects are path-confined to `DIR` (no escape, no network, no subprocess). Point it at a **dedicated dir**, not a system path. A file that is overwritten is [kept](#files-that-a-run-overwrites). |
+| `--model-endpoint URL --model NAME` | a real **untrusted** model over a chat-completions HTTP API | the reproducible mock | the model is *untrusted* — a hostile/malformed reply is parsed safely and gated, never obeyed. If it gives no answer, the run exits 2. `http(s)` only. Pass the key via `--model-key-env VAR`, **never on the command line**. `--model` or `--model-key-env` without `--model-endpoint` is a usage error. See [Connecting a model](#connecting-a-model). |
+| `--execute --workspace DIR` | real, **sandboxed** effect execution | a side-effect-free receipt | effects are path-confined to `DIR` (no escape, no network, no subprocess). Point it at a **dedicated dir**, not a system path. Without `--workspace`, `DIR` is `.indras-net-workspace` in the current folder; it is created if absent. A file that is overwritten is [kept](#files-that-a-run-overwrites). |
 | `--state DIR` | durable, tamper-evident ledger + memory | in-memory (nothing persists) | the ledger stays hash-chained across restarts; verify it with `verify-ledger`. One run at a time can use a directory. A HALT holds across restarts too, and damaged state is refused. See [Stopping and restarting](#stopping-and-restarting). |
 | `--checkpoint-key-env VAR` | a signed checkpoint of the `--state` ledger after the run | no checkpoint | needs the `[crypto]` extra and a key pair. See [Signed checkpoints](#signed-checkpoints). |
 | `--human-prompt` | a real human gate for Rule-of-Two actions | deny-by-default, no prompt | on a non-TTY (pipe/CI) it **denies** — there is no human to ask. See [Approving an action](#approving-an-action). |
@@ -129,6 +129,8 @@ The command creates the file `./state/HALT`. A running `run --state ./state` loo
 | 1 | Halted, now or earlier, or the ledger does not verify afterwards. |
 | 2 | The model gave no answer, the run refused to start (damaged state, or another run is using it), usage error, or an unexpected error. |
 
+**Empty values.** An empty path, address, model name, variable name or public key, for example from a shell variable that is not set, is a usage error with exit 2 in every command below and in `run`. To use the current folder, write `.`.
+
 **The other commands:** `ledger` and `verify-ledger` exit 0 if the ledger verifies, 1 if it does not or cannot be read, and 2 if there is no ledger. `verify-ledger` also exits 1 if records were deleted or the `.head` file is missing, and if a given checkpoint fails; it exits 2 if the checkpoint cannot be checked at all. `ledger` only shows the chain and does not look for deleted records. `halt` exits 0 if the stop file was created or already existed, and 2 if the directory does not exist. Any command exits 2 on an unexpected error.
 
 ---
@@ -160,7 +162,7 @@ A chain whose newest records were deleted is still a valid, shorter chain. There
 
 Copy or back up `ledger.jsonl` and `ledger.jsonl.head` together, and not during a run. The anchor catches accidents and careless edits. Someone who can edit both files can make them match; only a signed checkpoint reveals that.
 
-**Upgrading a ledger from 0.20.0 or earlier.** It has no anchor yet. Check it once with `verify-ledger --state ./state --allow-unanchored`; the next `run` prints a warning and creates the anchor. Do not use an older version on the directory afterwards: it would append without updating the anchor, and the ledger would then be refused.
+**Upgrading a ledger from 0.21.0 or earlier.** It has no anchor yet. Check it once with `verify-ledger --state ./state --allow-unanchored`; the next `run` prints a warning and creates the anchor. Do not use an older version on the directory afterwards: it would append without updating the anchor, and the ledger would then be refused.
 
 ### Signed checkpoints
 

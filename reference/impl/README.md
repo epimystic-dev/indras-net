@@ -104,27 +104,44 @@ No third-party packages are required. Everything uses the Python standard librar
 
 ```
 reference/impl/
+├─ pyproject.toml         # packaging: the `indras-net` command and the optional `crypto` extra
 ├─ run_demo.py            # end-to-end demo: happy / floor / tamper / confine / halt / closeloop / genesis / cooperation
 ├─ README.md             # this file
+├─ CENTRES.md            # the guide to `indras-net centres`
+├─ DERIVATION.md         # where the questions of `centres` come from
+├─ LICENSE               # Apache-2.0
+├─ examples/             # the example log and mandates of CENTRES.md
 ├─ indras_net/           # the package (the deterministic harness)
 │  ├─ __init__.py        # curated public surface + __version__ / SCHEMA_VERSION / POLICY_VERSION
+│  ├─ __main__.py        # lets `python -m indras_net` start the command line
+│  ├─ cli.py             # the `indras-net` command: options, output, exit codes
+│  ├─ demo.py            # the scenarios of `indras-net demo`; also builds the swarm and opens the saved state of `run`
 │  ├─ canon.py           # Canonicalize→Address→Sign: JCS bytes, SHA-256, CIDv1-shaped address
 │  ├─ effects.py         # typed-effect lattice + deny-default criticality table (fail-up)
 │  ├─ roles.py           # the DIDs of the governance roles (governance root, Yama, Vishnu)
 │  ├─ identity.py        # least-privilege identity: DID, capability grants, risk ceiling
 │  ├─ model.py           # vendor-neutral ModelAdapter + DeterministicMockModel (untrusted)
+│  ├─ model_http.py      # HttpChatModel: optional connection to a real, untrusted model over HTTP
 │  ├─ envelope.py        # worker-output envelope + honesty/provenance block + honesty-FORM
 │  ├─ audit.py           # Akasha-Sutra: append-only hash-chained ledger (Chitragupta-only)
+│  ├─ signing.py         # keyed-hash stand-in, optional Ed25519 signatures, signed checkpoints
+│  ├─ genome.py          # signed persona genome + the fail-closed check before it boots
 │  ├─ floor.py           # Yama: deterministic deny-default floor (T0..T4), Rule-of-Two, HumanGate
+│  ├─ execution.py       # SandboxedExecutor: file effects confined to one workspace; StubExecutor: receipt only
 │  ├─ collective.py      # honest collective vital-signs proxy (structure, not sentience)
 │  ├─ centres.py         # whom do the agents follow? per-scope reading + rules (observe-only; see CENTRES.md)
 │  ├─ centres_io.py      # logs, mandates, sealed envelopes, text/JSON for centres; `indras-net centres`
+│  ├─ cooperation.py     # welfare-conditioner + anti-collusion detector (observe-only)
+│  ├─ market.py          # CooperationRound: two or more agents in one shared round, in-process
 │  ├─ memory.py          # SwarmMemory: capability-layer adaptation (avoid-repeated-denial); never gates safety
 │  ├─ health.py          # ImmuneSteward (Dhanvantari): WARN on anomaly, HALT on a substrate breach
 │  ├─ agents.py          # Brahma planner, Vishwakarma builder, Narasimha checker, Chitragupta writer
 │  └─ runtime.py         # Shiva orchestrator + occasion lifecycle + Vishnu HALT + maker-checker/memory/immune wiring
 └─ tests/
+   ├─ __init__.py        # makes tests/ a package
    ├─ _helpers.py        # shared vendor-neutral fixtures
+   ├─ _centre_logs.py    # logs with a known answer for the `centres` tests
+   ├─ calibrate_centres.py # not a test: how often `centres` is wrong on simulated groups (run by hand)
    ├─ test_envelope.py   # CAS determinism, seal/verify, honesty-FORM
    ├─ test_floor.py      # deny-default non-bypass, confinement, risk ceiling, Rule of Two
    ├─ test_floor_binding.py # a decision needs this very envelope, a recorded review, a trusted issuer
@@ -134,9 +151,23 @@ reference/impl/
    ├─ test_makerchecker.py # independent checker earns ITERATED; dissent holds the action
    ├─ test_memory.py     # avoid-repeated-denial adaptation; never grants capability
    ├─ test_immune.py     # steward WARNs on monoculture, HALTs on a substrate breach
-   ├─ test_centres.py    # planted leads found, flat groups quiet; every rule and step (+ _io, _docs)
+   ├─ test_cooperation.py # bare agreement earns nothing; the cartel signature is flagged
+   ├─ test_market.py     # same coordination, opposite verdicts when only the welfare differs
+   ├─ test_genome.py     # a genome with a weakened floor does not boot
+   ├─ test_signing.py    # stand-in and Ed25519 signatures (Ed25519 needs the `crypto` extra)
+   ├─ test_signature_pinning.py # the verifier, not the document, chooses algorithm and key
+   ├─ test_humangate.py  # the approval prompt shows the real operation; no answer denies
+   ├─ test_input_trust.py # every sign of untrusted input counts; a requested review is never skipped
+   ├─ test_centres.py    # planted leads found, flat groups quiet; every rule and step
+   ├─ test_centres_io.py # logs, mandates, envelopes and the command line of `centres`
+   ├─ test_centres_docs.py # the guide, its example output and the file maps match the code
    ├─ test_reparative.py # REPARATIVE leaf appended after a preserved ENFORCE_FAIL
+   ├─ test_execution.py  # the sandbox: no path leaves the workspace; an overwritten file is kept
+   ├─ test_redteam_smoke.py # hostile model replies, end to end
+   ├─ test_model_http.py # the HTTP adapter reads any reply defensively
    ├─ test_model_boundary.py # no answer is not a refusal; any reply is survived; the key stays put
+   ├─ test_persistence.py # ledger and memory survive a restart; an edited leaf is noticed
+   ├─ test_restart_safety.py # a HALT holds across restarts; damaged state is refused
    └─ test_ledger_hardening.py # saved ledger: anchor, writer lock, strict records, failed writes
 ```
 

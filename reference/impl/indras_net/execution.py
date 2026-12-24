@@ -135,6 +135,14 @@ class SandboxedExecutor:
         if os.path.isabs(rel_path) or rel_path.startswith(("/", "\\")):
             raise SandboxViolation("absolute path refused")
         components = [p for p in rel_path.replace("\\", "/").split("/") if p not in ("", ".")]
+        # ".." is always refused. The reason says whether the path would leave the root or only has a detour.
+        depth = 0
+        for comp in components:
+            depth += -1 if comp == ".." else 1
+            if depth < 0:
+                raise SandboxViolation("path leaves the workspace: " + rel_path)
+        if ".." in components:
+            raise SandboxViolation("'..' in path refused: " + rel_path)
         if len(components) > self.MAX_DEPTH:
             raise SandboxViolation("path too deep")
         for comp in components:

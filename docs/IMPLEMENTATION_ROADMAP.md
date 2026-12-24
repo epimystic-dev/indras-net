@@ -9,15 +9,15 @@ This document is the bridge between the **design** (`docs/00`–`23`) and a syst
 
 ## Where the implementation stands today
 
-The reference implementation (`reference/impl/`) is a **runnable harness that proves the safety invariants against a mocked model** — not yet a system that does real work. Precisely:
+The reference implementation (`reference/impl/`) is a **runnable harness that proves the safety invariants against a mocked model**. That is the default; a real model, sandboxed effects, saved state, real signatures and a human gate are opt-in. Precisely:
 
 | Layer | Status | Evidence |
 |---|---|---|
 | Safety invariants — floor non-bypass, deny-default, capability confinement, tamper-evident audit, exclusive-writer, honesty-form, HALT, Rule-of-Two | ✅ **real & proven** | the test suite (the invariant spine) |
 | The model | 🟢 **Phase 1 — real adapter (optional)** | `HttpChatModel` (untrusted, vendor-neutral) over any chat-completions HTTP API; a malicious proposal is still denied; the mock stays the default |
 | Effect execution (the "hands") | 🟢 **Phase 2 — sandboxed (optional)** | `SandboxedExecutor`: path-confined, no network/subprocess, red-team-hardened; the receipt stub stays the default |
-| Persistence | 🟢 **Phase 3 — durable (optional)** | `AkashaSutra.load`/`path` (JSONL, fsync'd) + `SwarmMemory.save`/`load`; the chain stays tamper-evident across restarts, an anchor file reveals deleted records, and a lock admits one writer (v0.21); in-memory is still the default |
-| Cryptographic signing (the "lock") | 🟢 **Phase 4 — real (optional extra)** | `signing.Ed25519Signer` (real detached signatures; `pip install indras-net[crypto]`) + a signed-head checkpoint that detects a ledger rewrite (`run --checkpoint-key-env`, `verify-ledger --checkpoint`, v0.21); the keyed-hash stand-in stays the zero-dep default |
+| Persistence | 🟢 **Phase 3 — durable (optional)** | `AkashaSutra.load`/`path` (JSONL, fsync'd) + `SwarmMemory.save`/`load`; the chain stays tamper-evident across restarts, an anchor file reveals deleted records, and a lock admits one writer (v0.22); in-memory is still the default |
+| Cryptographic signing (the "lock") | 🟢 **Phase 4 — real (optional extra)** | `signing.Ed25519Signer` (real detached signatures; `pip install indras-net[crypto]`) + a signed-head checkpoint that detects a ledger rewrite (`run --checkpoint-key-env`, `verify-ledger --checkpoint`, v0.22); the keyed-hash stand-in stays the zero-dep default |
 | Human-in-the-loop gate | 🟢 **Phase 5 — real transport (optional)** | `HumanGate` takes a pluggable decider; `interactive_human_decider` prompts the operator (`--human-prompt`); fail-safe (error/non-interactive → deny); deny-by-default stays the default |
 | Packaging / CLI / install / CI | 🟢 **Phase 0 — done** | `pyproject.toml`, an `indras-net` CLI, GitHub Actions green on Python 3.10–3.13 |
 | Config / logging / operator guide | 🟢 **Phase 6 — done** | [`OPERATOR.md`](../OPERATOR.md); `run --json` + `ledger` observability; a standing red-team smoke suite |
@@ -42,7 +42,7 @@ The reference implementation (`reference/impl/`) is a **runnable harness that pr
 
 Each phase lists its **goal**, the **work**, and a **gate** — the acceptance check that must pass (automated where possible) before the phase is complete.
 
-### Phase 0 — Packaging, CLI & CI *(this milestone)*
+### Phase 0 — Packaging, CLI & CI *(done)*
 - **Goal:** make it genuinely downloadable and runnable.
 - **Work:** `pyproject.toml` (PEP 621, zero runtime deps); an `indras-net` console CLI (`demo`, `run <task>`, `scenarios`, `version`); `python -m indras_net`; GitHub Actions CI running the invariant suite on Python 3.10–3.13 + the demo + a CLI smoke test.
 - **Gate:** in a clean virtual environment, `pip install ./reference/impl` then `indras-net demo` runs end-to-end; the invariant suite passes; CI is green on a fresh clone.
@@ -67,7 +67,7 @@ Each phase lists its **goal**, the **work**, and a **gate** — the acceptance c
 ### Phase 4 — Real cryptographic signing & key custody (the lock becomes real)
 - **Goal:** origin/integrity proofs become real signatures, not keyed hashes.
 - **Work:** replace `canon.detached_sig` with real **Ed25519 detached signatures**; keys generated/held **outside the model layer**; capability grants/VCs signed. A vetted open-source crypto library ships as an **optional extra** (offline/mock path stays zero-dep).
-- **Gate:** a forged signature is rejected; a tampered envelope fails verification; self-issued grants still denied; a structural test confirms the model layer cannot reach the signing keys; the verifying side chooses the algorithm and the key, so a document cannot name the forgeable stand-in or its own key (v0.21).
+- **Gate:** a forged signature is rejected; a tampered envelope fails verification; self-issued grants still denied; a structural test confirms the model layer cannot reach the signing keys; the verifying side chooses the algorithm and the key, so a document cannot name the forgeable stand-in or its own key (v0.22).
 
 ### Phase 5 — Human-in-the-loop gate transport (Rule-of-Two becomes real)
 - **Goal:** consequential actions actually wait for a human.
@@ -94,7 +94,7 @@ After the executable build, the next work is chosen strictly by the architecture
 ### Phase 7 — Signed, boot-checked genome *(done — the floor is non-strippable by construction)*
 - **Goal:** make floor-stripping non-bootable rather than merely forbidden (the structural answer to misevolution).
 - **Work:** `genome.py` — a governance-signed `PersonaTriad` (INVARIANT region: floor binding + corrigibility + zero self-preservation + risk ceiling + accountable human; VARIABLE region: typed grants + dials) and a deterministic, non-LLM, fail-closed `BootIntegrityVerifier` that is the only blessed Identity-from-genome path. The governance plane of role-genesis; the open-ended synthesis engine stays deferred.
-- **Gate:** a clean governance-signed genome boots and drives a real gated run; a floor-stripped / self-preserving / invariant-tampered / variable-edited-without-resign / untrusted-signer / self-issued genome **all fail to boot**; with the real Ed25519 key the genome is unforgeable, because the verifier accepts only the algorithm it was configured with (Ed25519 by default) and never the one the genome names (true since v0.21; before that, a genome naming the keyless stand-in could be forged from the public key); all invariant tests stay green (104 → 115).
+- **Gate:** a clean governance-signed genome boots and drives a real gated run; a floor-stripped / self-preserving / invariant-tampered / variable-edited-without-resign / untrusted-signer / self-issued genome **all fail to boot**; with the real Ed25519 key the genome is unforgeable, because the verifier accepts only the algorithm it was configured with (Ed25519 by default) and never the one the genome names (true since v0.22; before that, a genome naming the keyless stand-in could be forged from the public key); all invariant tests stay green (104 → 115).
 
 ### Phase 8 — Welfare-conditioner + standing anti-collusion detector *(done — the restraints the cooperation layer requires)*
 - **Goal:** build the two restraints *before* any multiplicity that could collude — never reward bare agreement; detect the cartel signature. Both are **observe-only** (the detector writes only to the audit fabric; no punishment authority — doc-02 §2.10).
@@ -125,6 +125,6 @@ After the executable build, the next work is chosen strictly by the architecture
 
 **The restraint-first track (Phases 7–9) is complete.** Built strictly in the order the architecture's *restraint-before-capability* law dictates: the floor is now non-strippable by construction, the cooperation restraints exist and are observe-only, and the swarm demonstrates *cooperation == collusion* on a real ≥2-agent in-process substrate — all within the single-trust-domain model, adding no new external attack surface. Federation, real self-replication, the open-ended role-genesis synthesis engine, and the live neuromorphic controls remain deferred by the architecture's own philosophy (see the critical analysis recorded in the project history).
 
-**The downloadable-and-executable build (Phases 0–6) is complete.** A user can `pip install` it, point it at a local model, and have the swarm safely do real, confined, audited work — with durable, tamper-evident state, optional real signatures, a real human gate, and an operator guide. What remains is **the longer-horizon vision** (below) and **end-to-end empirical validation against an adaptive red team** — research, not packaging.
+**The downloadable-and-executable build (Phases 0–6) is complete.** A user can `pip install` it, point it at a local model, and have the swarm safely do real, confined, audited work — with durable, tamper-evident state, optional real signatures, a real human gate, and an operator guide. What remains is **the longer-horizon vision** (above) and **end-to-end empirical validation against an adaptive red team** — research, not packaging.
 
 Progress is recorded in [`CHANGELOG.md`](../CHANGELOG.md). The empirical/evidentiary status of every claim the design leans on is in [`docs/REFERENCES.md`](REFERENCES.md).

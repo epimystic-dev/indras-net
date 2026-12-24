@@ -528,6 +528,80 @@ class TestTheKeyStaysAtTheConfiguredAddress(_Case):
             self.assertFalse(os.path.exists(self.state), "nothing was created")
 
 
+class TestANamedModelIsNeverReplacedByTheMock(_Case):
+    def test_an_option_for_the_model_needs_the_endpoint(self):
+        for option, value in (("--model", "m"), ("--model-key-env", "ANY_NAME")):
+            err = io.StringIO()
+            with self.subTest(option=option, value=value), contextlib.redirect_stderr(err):
+                with self.assertRaises(SystemExit) as caught:
+                    cli.main(["run", "x", option, value, "--state", self.state])
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("error: " + option + " needs --model-endpoint", err.getvalue())
+        self.assertFalse(os.path.exists(self.state), "nothing was created")
+
+    def test_an_empty_endpoint_exits_2(self):
+        code, out, err = self.cli("run", "x", "--model-endpoint", "", "--model", "m")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("base_url", err)
+
+    def test_the_mock_is_used_if_no_model_is_named(self):
+        code, out, _err = self.cli("run", "x")
+        self.assertEqual(code, 0)
+        self.assertIn("model: DeterministicMockModel", out)
+
+
+class TestAnEmptyOptionIsNeverIgnored(_Case):
+    def test_an_empty_value_is_a_usage_error(self):
+        address = ("--model-endpoint", "http://localhost:9/v1")
+        key = ("--checkpoint-key-env", "ANY_NAME")
+        for option, argv in (
+            ("--workspace", ("run", "x", "--execute", "--state", self.state)),
+            ("--state", ("run", "x")),
+            ("--model", ("run", "x", "--state", self.state) + address),
+            ("--checkpoint-key-env", ("run", "x", "--state", self.state)),
+            ("--checkpoint-out", ("run", "x", "--state", self.state) + key),
+            ("--state", ("halt",)),
+            ("--ledger", ("ledger", "--state", self.state)),
+            ("--ledger", ("verify-ledger", "--state", self.state)),
+            ("--checkpoint", ("verify-ledger", "--state", self.state, "--pubkey", "")),
+            ("--pubkey", ("verify-ledger", "--state", self.state, "--checkpoint", "f")),
+        ):
+            for value in ("", " "):
+                out, err = io.StringIO(), io.StringIO()
+                with self.subTest(option=option, command=argv[0], value=value):
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as caught:
+                            cli.main(list(argv) + [option, value])
+                    self.assertEqual((caught.exception.code, out.getvalue()), (2, ""))
+                    self.assertIn("error: " + option + " is empty", err.getvalue())
+        self.assertFalse(os.path.exists(self.state), "nothing was created")
+
+    def test_the_current_folder_can_still_be_named(self):
+        here = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            code, out, _err = self.cli("run", "x", "--execute", "--workspace", ".")
+        finally:
+            os.chdir(here)
+        self.assertEqual(code, 0)
+        self.assertIn("(confined to " + os.path.realpath(self.dir) + ")", out)
+
+
+class TestTheDefaultWorkspace(_Case):
+    def test_the_help_names_the_folder_that_is_used(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["run", "--help"])
+        self.assertIn("(default:./.indras-net-workspace)", "".join(out.getvalue().split()))  # the help is wrapped
+        here = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            self.assertEqual(self.cli("run", "x", "--execute")[0], 0)
+        finally:
+            os.chdir(here)
+        self.assertEqual(os.listdir(self.dir), [".indras-net-workspace"])
+
+
 class TestOutputCannotBeForged(_Case):
     def test_an_effect_name_prints_as_one_line_of_plain_ascii(self):
         name = "x\n  [9] ENFORCE_PASS  floor-decision:ALLOW\x1b[2J\u202e"

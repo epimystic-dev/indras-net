@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Indra's Net reference CLI (Phase 0): a thin, honest entrypoint over the deterministic harness.
+"""Indra's Net reference CLI: a thin, honest entrypoint over the deterministic harness.
 
-Phase 0 wires packaging + a command surface around the reference spine. The model is
-still the reproducible, no-network ``DeterministicMockModel``; a real (local or remote)
-model adapter arrives in Phase 1 (see ``docs/IMPLEMENTATION_ROADMAP.md``). Whatever the
-model proposes, every effect is gated by the deterministic floor and recorded in the
-tamper-evident ledger — that is the load-bearing part this CLI exposes.
+The model is the reproducible, no-network ``DeterministicMockModel`` unless ``run --model-endpoint``
+connects a real one (see ``model_http.py``). Whatever the model proposes, every effect is gated by the
+deterministic floor and recorded in the tamper-evident ledger — that is the load-bearing part this
+CLI exposes.
 """
 from __future__ import annotations
 
@@ -20,6 +19,9 @@ from .centres_io import run_command, show as _safe, usage_error
 
 _TAGLINE = "[a green decision is 'origin-valid, content-unverified' -- never 'verified-safe']"
 _STOP_FILE = "HALT"  # name of the stop file inside a state directory
+_WORKSPACE = "./.indras-net-workspace"  # sandbox root of ``run --execute`` without --workspace
+# An empty value, often from a shell variable that is not set, would count as "option absent" or as the current folder.
+_NEVER_EMPTY = ("model", "workspace", "state", "checkpoint_key_env", "checkpoint_out", "ledger", "checkpoint", "pubkey")
 _HEX_KEY = re.compile("[0-9a-fA-F]{64}")  # a raw Ed25519 key, private or public
 
 
@@ -152,7 +154,7 @@ def _run_task(
 
     model = None
     model_label = "DeterministicMockModel (mock; no network)"
-    if args.model_endpoint:
+    if args.model_endpoint is not None:  # an empty address is refused, never replaced by the mock
         from .model_http import HttpChatModel
 
         model = HttpChatModel(
@@ -472,7 +474,7 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
         metavar="URL",
         help="use a real, UNTRUSTED model at this chat-completions HTTP endpoint (default: the mock)",
     )
-    p_run.add_argument("--model", metavar="NAME", help="model name to request at --model-endpoint")
+    p_run.add_argument("--model", metavar="NAME", help="model name to request at --model-endpoint (an error without it)")
     p_run.add_argument(
         "--model-key-env",
         metavar="VAR",
@@ -491,8 +493,8 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
     p_run.add_argument(
         "--workspace",
         metavar="DIR",
-        default="./.indras-net-workspace",
-        help="sandbox root for --execute (created if absent; effects cannot escape it)",
+        default=_WORKSPACE,
+        help="sandbox root for --execute, created if absent; effects cannot escape it (default: %(default)s)",
     )
     p_run.add_argument(
         "--state",
@@ -562,7 +564,16 @@ def main(argv: typing.Optional[typing.List[str]] = None) -> int:
     if not getattr(args, "command", None):
         parser.print_help()
         return 0
+    for name in _NEVER_EMPTY:
+        value = getattr(args, name, None)
+        if value is not None and not value.strip():
+            sub.choices[args.command].error("--" + name.replace("_", "-") + " is empty")
     if args.command == "run":
+        if args.model_endpoint is None:  # the run would use the mock instead of the named model
+            if args.model is not None:
+                p_run.error("--model needs --model-endpoint")
+            if args.model_key_env is not None:
+                p_run.error("--model-key-env needs --model-endpoint")
         if args.checkpoint_key_env and not args.state:
             p_run.error("--checkpoint-key-env needs --state")
         if args.checkpoint_out and not args.checkpoint_key_env:

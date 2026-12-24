@@ -49,6 +49,7 @@ env/
 .tox/
 htmlcov/
 .coverage
+.indras-net-workspace/
 
 # --- editor / os ---
 .DS_Store

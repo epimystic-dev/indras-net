@@ -56,6 +56,18 @@ class TestSandboxConfinement(unittest.TestCase):
         out = self.ex.execute("fs.write.workspace", {"path": "a/b/../../../../escape2.txt", "content": "x"})
         self.assertIn("refused", out)
 
+    def test_the_reason_says_whether_a_path_leaves_the_workspace(self):
+        leaves = ["../x.md", "..", "a/../../x.md", "a\\..\\..\\x.md", "NUL/../../x.md", "../" * 40 + "x.md"]
+        stays = ["a/../x.md", "a/.."]
+        for paths, reason in ((leaves, "path leaves the workspace: "), (stays, "'..' in path refused: ")):
+            for path in paths:
+                for effect in ("fs.write.workspace", "fs.read.workspace"):
+                    with self.subTest(path=path, effect=effect):
+                        receipt = self.ex.execute(effect, {"path": path, "content": "x"})
+                        self.assertIsInstance(receipt, Refused)
+                        self.assertIn("(sandbox violation: " + reason + path + ")", receipt)
+        self.assertEqual(os.listdir(self.root), [])
+
     def test_symlink_escape_refused(self):
         outside = tempfile.mkdtemp(prefix="indras-out-")
         link = os.path.join(self.root, "link")

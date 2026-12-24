@@ -151,6 +151,7 @@ class TestAnchor(_LedgerCase):
         code, _out, err = self.cli("run", _TASK, "--state", self.state)
         self.assertEqual(code, 0)
         self.assertIn("ledger.jsonl.head was missing", err)
+        self.assertIn("after an upgrade from 0.21.0 or earlier", err)  # 0.22.0 was the first to write the file
         self.assertEqual(self.verify_ledger()[0], 0)
         self.assertEqual(self.cli("run", _TASK, "--state", self.state)[2], "", "the warning comes once")
 

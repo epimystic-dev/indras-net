@@ -34,7 +34,7 @@ answer. The scope `contracts` was handed from cedar to atlas on 9 November 2026.
 
 <!-- example-output -->
 ```text
-indras-net centres 0.23.0: examples/council.jsonl
+indras-net centres 0.23.1: examples/council.jsonl
 664 entries on 83 items; every entry saw the earlier ones on its item (assumed)
 
 contracts: cedar leads

@@ -149,7 +149,7 @@ docs/23   formal models & verification; four-layer assurance; "verify the cage, 
 docs/REFERENCES.md   empirical anchors, evidentiary status, substrate, substantiation backlog
 
 reference/schemas/   worker-output-envelope · identity-bundle · capability-token · audit-entry · federation-handshake · policy-decision  (JSON-Schema 2020-12)
-reference/impl/      stdlib-only Python: canon, effects, roles, identity, model, envelope, audit, floor, collective, memory, health, agents, runtime, centres + run_demo + tests
+reference/impl/      stdlib-only Python: cli, demo, canon, effects, roles, identity, model, model_http, envelope, audit, signing, genome, floor, execution, collective, centres, centres_io, cooperation, market, memory, health, agents, runtime + run_demo + tests
 agents/              instantiated SOUL/INSTRUCTIONS/IDENTITY persona triads
 ```
 

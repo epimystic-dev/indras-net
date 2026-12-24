@@ -53,7 +53,7 @@ class TestSurface(unittest.TestCase):
         for name in PUBLIC:
             self.assertTrue(hasattr(indras_net, name), name)
             self.assertIn(name, indras_net.__all__)
-        self.assertEqual(indras_net.__version__, "0.23.0")
+        self.assertEqual(indras_net.__version__, "0.23.1")
 
     def test_enumerations_and_set_points(self):
         self.assertEqual({s.value for s in LeadStatus}, {"leads", "leads-late", "no-lead", "undecided"})

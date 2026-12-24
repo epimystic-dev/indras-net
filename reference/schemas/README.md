@@ -11,4 +11,4 @@
 | [`federation-handshake.schema.json`](federation-handshake.schema.json) | Standard & addressing: JSON Schema draft 2020-12. Every object is canonicalized with RFC 8785 JCS, content-addressed as CIDv1 = multibase(multicodec, multihash(SHA-256, JCS_bytes)), and signed with DETACHED JOSE/JWS (alt COSE_Sign1) — the d |
 | [`policy-decision.schema.json`](policy-decision.schema.json) | Standard & shape: JSON Schema draft 2020-12, modeling the doc-21 wire-contract #6 (policy-decision) as a request/response pair that realizes doc-03's GateRequest/GateVerdict (the Yama floor PDP) and doc-08 §8.2's ControlDecision. It is deny |
 
-_See doc 21 for field-level detail and worked JSON examples. `$id` values are placeholders to be rehomed to a resolvable `epimystic.dev`/`epimystic.com` URL before publication._
+_See doc 21 for field-level detail and worked JSON examples. The `$id` values are URNs: names that end with a version number, not web addresses, so nothing can be downloaded from them._
